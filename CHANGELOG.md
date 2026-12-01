@@ -1,3 +1,18 @@
+## 0.4.3
+
+* Windows: a tunnel that carries nothing no longer reports connected. Before
+  it does, the core now sends a lookup through the tunnel adapter, the way the
+  system's own traffic goes. The existing readiness probe resolves inside
+  Xray and so could not see the adapter or the bridge behind it. A failure
+  arrives on the status stream as "the tunnel adapter carries no traffic".
+* Windows: the tunnel adapter keeps the routes Windows gives its address. The
+  core assigned the address and then flushed the adapter's routes, which
+  deleted them whenever Windows had already created them. A machine that
+  reported a tunnel carrying nothing was in that state; whether it was the
+  cause there is not established.
+* The core is `xray-v26.3.27-11` on Windows and Android. Nothing changes on
+  Android beyond the rebuilt library, and Apple stays on `-10`.
+
 ## 0.4.2
 
 * The Xray access log is off. With a log section present and no `access` in
