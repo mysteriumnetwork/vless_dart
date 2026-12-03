@@ -10,12 +10,35 @@ own runner requests elevation; the example here does not, so run it from an
 elevated terminal or connect fails with "the core must run elevated to create
 a tunnel adapter".
 
+## Platform support
+
+| | iOS | macOS | Android | Windows |
+| --- | --- | --- | --- | --- |
+| **Minimum version** | 15.0 | 13.0 | API 26 | 10, amd64 |
+| **Engine runs in** | packet tunnel extension | packet tunnel extension | the app process | a child process |
+| Connect / disconnect | ✅ | ✅ | ✅ | ✅ |
+| Status stream | ✅ | ✅ | ✅ | ✅ |
+| Tunnel statistics | ✅ | ✅ | ✅ | ✅ |
+| Readiness probe before `connected` | ✅ | ✅ | ✅ | ✅ |
+| `setupTunnel` prompts | VPN profile | VPN profile | VPN consent | nothing to prompt |
+| `checkTunnelConfiguration` | profile exists | profile exists | consent granted | core running |
+| Needs elevation | no | no | no | ✅ administrator |
+
+Linux is not supported.
+
 ## What it supports
 
 VLESS over **WebSocket + TLS** — the transport the Mysterium backend serves.
 Anything else (REALITY, XHTTP, gRPC, mKCP, QUIC) raises
 `UnsupportedVlessConfigException` rather than connecting over the wrong
 transport. Unknown query parameters in a `vless://` URI are ignored.
+
+Names resolve **IPv4-only** inside the tunnel, and IPv6 is captured but
+refused, on every platform. Both halves matter and neither replaces the other —
+see [How it works](#how-it-works).
+
+`connect` resolves as soon as the tunnel has been *requested* to start, not
+once it is up. Progress and failures arrive on `statusStream()`.
 
 ## Usage
 
@@ -46,17 +69,46 @@ unsupported config fails before anything reaches the platform.
 
 ## How it works
 
+Every platform ends the same way: packets reach an authenticated **loopback
+SOCKS5** inbound that Xray serves, and Xray carries them to the server over
+VLESS/WS/TLS. The port is free-picked and the credentials are minted fresh per
+session, so nothing else on the machine can use the proxy. What differs is only
+how packets get as far as that inbound.
+
+Two things are also common, and neither substitutes for the other:
+
+* **Names resolve IPv4-only** inside the tunnel — a DNS outbound plus a
+  port-53 routing rule scoped to the SOCKS inbound, under
+  `queryStrategy: UseIPv4`. Unscoped, that rule would also catch Xray's own
+  lookups and send them from the device in the clear.
+* **IPv6 is captured, then dropped before the TCP/IP stack sees it.** Leaving
+  it uncaptured routes IPv6 *around* the tunnel and leaks the real address on
+  any dual-stack network. Refusing it *inside* the stack is worse: the stack
+  completes the handshake before the proxy learns the destination is
+  unreachable, so the client sees "connected, then closed" and Happy Eyeballs
+  never falls back. Dropping the frame earlier produces silence, which it does
+  recover from. The DNS half keeps normal browsing off IPv6 entirely; the
+  packet half catches cached AAAA answers, DoH and literal IPv6 addresses.
+
+`connected` is never reported on an established tunnel alone — a readiness
+probe resolves a name through the proxy first, with an eight-second budget.
+Xray dials its server only when there is something to carry, so a server that
+is down, or that refuses the credentials, otherwise starts exactly like a
+healthy one.
+
+### Apple
+
 ```
 app traffic
   → NEPacketTunnelFlow (utun)
+  → packet bridge        (discards IPv6)
   → hev tun2socks
-  → authenticated loopback SOCKS5
-  → Xray  ──VLESS/WS/TLS──▶  server
+  → loopback SOCKS5 → Xray ──VLESS/WS/TLS──▶ server
 ```
 
 The plugin owns the control plane (`NETunnelProviderManager`); the **host app**
-owns the data plane. Each platform needs its own packet tunnel extension target
-whose principal class subclasses `VlessPacketTunnelProvider`:
+owns the data plane. Each Apple platform needs its own packet tunnel extension
+target whose principal class subclasses `VlessPacketTunnelProvider`:
 
 ```swift
 import vless_tunnel_support
@@ -66,17 +118,59 @@ class PacketTunnelProvider: VlessPacketTunnelProvider {}
 
 Add the **`vless-tunnel-support`** product from
 [vless-core](https://github.com/mysteriumnetwork/vless-core) to that extension
-target (not to the app target — the app gets `vless-dart` through Flutter).
+target (not to the app target — the app gets `vless_dart` through Flutter).
 
-The loopback SOCKS inbound binds a free port and gets fresh credentials per
-session, both minted inside the extension so they never cross a process
-boundary.
+iOS ends a packet tunnel at 50 MB, so the bridge caps its open sessions and
+transfer buffers there; macOS has no such ceiling. The limits and how they were
+measured live in vless-core.
 
-IPv6 is captured by the tunnel — leaving it uncaptured would route IPv6
-*around* the tunnel, leaking the user's real address on any dual-stack network
-— and then proxied rather than dropped. Dropping it reaches the client as
-"connected, then closed", which Chrome never retries over IPv4. Names resolve
-v4-only through the config's `queryStrategy` instead.
+### Android
+
+```
+app traffic
+  → VpnService tun fd
+  → tun2socks (gVisor, in-process)
+  → loopback SOCKS5 → Xray ──VLESS/WS/TLS──▶ server
+```
+
+No extension target and no helper process: the Go core is an AAR in the app
+process, behind a foreground `VpnService`. Xray's own sockets are handed to
+`VpnService.protect` through its dialer controller, which is what keeps the
+transport out of the tunnel it is carrying — one unprotected socket would loop.
+
+There is no persistent profile. Consent is granted to the app and revoked from
+system settings, so `removeTunnelConfiguration` only disconnects.
+
+### Windows
+
+```
+app traffic
+  → wintun adapter
+  → tun2socks (gVisor)        ─┐
+  → loopback SOCKS5 → Xray     ├─ all inside vless_core.exe
+                               ─┘
+  ──VLESS/WS/TLS──▶ server
+```
+
+The core is a **child process**, driven over a line protocol on stdin/stdout,
+because a Go panic — or tun2socks reaching zap's `Fatal` — calls `os.Exit`,
+which in-process would take the app down with it. It is held in a job object
+with `KILL_ON_JOB_CLOSE`, so an app crash cannot leave a configured adapter
+behind.
+
+Windows configures nothing for you. The core assigns the adapter's address,
+adds `0.0.0.0/1` and `128.0.0.0/1` (which beat the existing default route on
+longest-prefix match without replacing it), and adds a host route for the
+server over the *physical* interface — the equivalent of `protect` on Android,
+and the thing that stops the transport looping into its own tunnel.
+
+DNS needs an NRPT rule as well as an adapter setting: Windows queries every
+adapter's resolvers at once, and the LAN router is reached over an on-link
+`/24` that beats the tunnel's `/1` halves. The rule is removed on disconnect,
+on core death and at session end, and a leftover is cleared at startup.
+
+`vless_core.exe` needs **administrator rights** to create the adapter and write
+routes. The app's runner requests elevation and the core inherits it.
 
 ## The tunnel engine
 
@@ -88,6 +182,51 @@ This package is deliberately free of them. It is pulled into the app process by
 Flutter, and linking the core there would put a second Go runtime alongside
 WireGuard's — which fails to link — besides colliding with vless-core's targets
 in the same package graph.
+
+## Troubleshooting
+
+**`UnsupportedVlessConfigException: transport "tcp" is not supported`**
+The URI was truncated before it reached the app. `cmd.exe` splits on the `&`
+in a `vless://` URI, so `--dart-define=VLESS_URI=vless://...&host=...` delivers
+only the first query parameter and `type=ws` is lost. Quote the whole argument,
+or paste the URI into the example's text field and avoid the shell entirely.
+
+**The status goes `connecting` → `disconnected` with a reason about elevation**
+`vless_core.exe` could not create the wintun adapter. The app's runner requests
+administrator rights, but the example app does not — run it from an elevated
+terminal.
+
+**The probe times out after eight seconds**
+`resolving ... through the tunnel timed out`. Usually a spent credential:
+Mysterium rotates them per connect, so a `vless://` URI that has already been
+used produces a server which completes the TLS handshake, upgrades the
+WebSocket, and then answers nothing. Uplink climbs, downlink stays at zero, and
+at `warning` level Xray says nothing at all. Get a fresh URI before suspecting
+the client.
+
+**Connected, but pages load without their stylesheets**
+The classic shape of IPv6 reaching a tunnel that refuses it inside the stack,
+rather than dropping it before: the connection is accepted and then closed, so
+Happy Eyeballs never falls back. Both halves of the IPv6 handling above have to
+be in place. It looks intermittent because a warm socket pool hides it — a
+private window reproduces it every time.
+
+Also worth ruling out: the TLS ALPN. Xray's default offers `h2` first, and a
+server that accepts it makes the WebSocket upgrade impossible — the handshake
+succeeds, so the client believes it is connected while nothing crosses. The
+config pins `http/1.1`; if you are debugging a fork, check that first.
+
+**Windows has no DNS after a crash**
+The NRPT rule points every lookup on the machine at a resolver inside the
+tunnel. It is cleared on disconnect, on core death, at session end and at
+startup — but a build predating that handling leaves one behind.
+`Get-DnsClientNrptRule` shows it.
+
+**Nothing at all on the status stream**
+On Windows, core events reach the plugin's queue and are drained on the
+platform thread via a message-only window. If events stop arriving while the
+core is plainly running, that path is the first suspect — `OutputDebugStringA`
+traces every line the core sends, visible in DebugView.
 
 ## Development
 
