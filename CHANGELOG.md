@@ -1,3 +1,21 @@
+## 0.5.0
+
+* Windows: the tunnel outlives the app. The core runs as a Windows service,
+  `MysteriumVPNVless`, which the plugin registers and starts on connect and
+  attaches to over a named pipe, instead of a child process held in a job
+  object that killed it with the app. An app that crashes, is ended from Task
+  Manager or is logged off no longer takes the machine's routing with it, as
+  WireGuard's tunnel service never did; `disconnect` before quitting still
+  ends it.
+* Windows: `initialize` attaches to a service that is already running, so the
+  status an app reads after it is the tunnel it left up.
+* Windows: a core that crashes is restarted once by the Service Control
+  Manager, and clears the DNS rule its predecessor left. The plugin removes a
+  leftover rule only once the service is stopped, never a live tunnel's.
+* Windows: the plugin no longer stops the core at the end of the session.
+  The service takes the tunnel down itself when the machine shuts down.
+* Needs core `xray-v26.3.27-12` or later, the first with the service.
+
 ## 0.4.3
 
 * Windows: a tunnel that carries nothing no longer reports connected. Before

@@ -15,8 +15,7 @@
 #include <optional>
 #include <string>
 
-#include "core_process.h"
-#include "session_end.h"
+#include "core_service.h"
 #include "wire.h"
 
 namespace vless_dart {
@@ -46,6 +45,10 @@ class VlessDartPlugin : public flutter::Plugin {
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
   bool EnsureCoreRunning(std::string* error);
+  // Attaches to a service that kept a tunnel up while the app was away.
+  void AttachIfRunning();
+  // Takes the status the core greets a new client with.
+  void ApplyGreeting(const std::string& greeting);
   bool SendCommand(const Fields& fields);
 
   // Called on the reader thread; queues the line and wakes the platform
@@ -55,8 +58,6 @@ class VlessDartPlugin : public flutter::Plugin {
   void Dispatch(const Fields& fields);
   void PublishStatus(const std::string& status);
   void FailPending(const std::string& message);
-  // The Windows session is ending and this process with it.
-  void OnSessionEnding();
 
   static std::wstring CoreExecutablePath();
   static LRESULT CALLBACK WakeWindowProc(HWND window, UINT message,
@@ -67,10 +68,7 @@ class VlessDartPlugin : public flutter::Plugin {
   HWND window_ = nullptr;
   UINT wake_message_ = 0;
 
-  CoreProcess core_;
-
-  // After core_, so it is gone before the core it would stop.
-  std::unique_ptr<SessionEndWatcher> session_end_;
+  CoreService core_;
 
   std::mutex queue_mutex_;
   std::deque<std::string> queue_;
@@ -80,8 +78,6 @@ class VlessDartPlugin : public flutter::Plugin {
   std::string status_ = "disconnected";
   // A start has been sent and the core has not yet said anything about it.
   bool awaiting_start_ = false;
-  // The core was stopped for the end of the session, so its exit is not news.
-  bool session_ending_ = false;
   std::map<std::string,
            std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>>
       pending_;

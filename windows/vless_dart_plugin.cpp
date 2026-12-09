@@ -19,11 +19,6 @@ constexpr wchar_t kCoreExecutable[] = L"vless_core.exe";
 // Registered once per process; a second engine reuses it.
 constexpr wchar_t kWakeWindowClass[] = L"VlessDartWakeWindow";
 
-// How long the core gets to unwind when the session is ending. Windows allows
-// an app a few seconds for the whole of WM_ENDSESSION before it treats it as
-// hung, and the DNS rule is already gone by the time this is spent.
-constexpr DWORD kSessionEndGraceMs = 2000;
-
 // A counter the wire did not carry, or carried as anything but digits, would
 // otherwise be interpolated straight into the JSON and make it unparseable --
 // which Dart swallows, reporting zero bytes with no diagnostic anywhere.
@@ -88,11 +83,14 @@ void VlessDartPlugin::RegisterWithRegistrar(
 // The registrar is not retained: the channels are set up in
 // RegisterWithRegistrar and the wake window is the plugin's own.
 VlessDartPlugin::VlessDartPlugin(flutter::PluginRegistrarWindows*) {
-  // First thing, on every start of the app: if the last run ended with the
-  // core killed -- the app crashed, was ended from Task Manager, or the
-  // machine went down with a tunnel up -- the machine has had no DNS since.
-  // No core is running yet, so whatever rule is there is a leftover.
-  RemoveDnsRule(kCoreDnsRule);
+  // First thing, on every start of the app: a core that was killed -- its
+  // service crashed, or an older version of this plugin's child process went
+  // with its app -- left its DNS rule behind, and the machine has had no DNS
+  // since. Only once the service is stopped, though: a running one may be
+  // carrying a tunnel the user left up, and the rule is that tunnel's.
+  if (CoreService::Stopped()) {
+    RemoveDnsRule(kCoreDnsRule);
+  }
 
   // A system-wide unique id rather than WM_APP + n, which another plugin
   // hooking the same window is free to use for something else.
@@ -127,27 +125,6 @@ VlessDartPlugin::VlessDartPlugin(flutter::PluginRegistrarWindows*) {
         "vless_dart: no wake window; core events drain off the platform "
         "thread\n");
   }
-
-  // A second window, because the one above cannot do this: a message-only
-  // window is never told that the session is ending.
-  session_end_ =
-      std::make_unique<SessionEndWatcher>([this] { OnSessionEnding(); });
-}
-
-void VlessDartPlugin::OnSessionEnding() {
-  // A logoff, a restart or a shutdown. The app is terminated rather than
-  // closed, so the destructor below never runs, and the job object then
-  // kills the core where it stands. What that leaves behind is the core's
-  // DNS rule, and with it a machine that resolves nothing the next time it
-  // is started -- before anyone has opened this app again to notice.
-  //
-  // The rule first and by hand: it takes no time, and there is no knowing
-  // how much of what follows Windows will wait for.
-  session_ending_ = true;
-  RemoveDnsRule(kCoreDnsRule);
-  core_.Stop(kSessionEndGraceMs);
-  // Again, for a core that was mid-start and installed it in between.
-  RemoveDnsRule(kCoreDnsRule);
 }
 
 LRESULT CALLBACK VlessDartPlugin::WakeWindowProc(HWND window, UINT message,
@@ -171,18 +148,16 @@ LRESULT CALLBACK VlessDartPlugin::WakeWindowProc(HWND window, UINT message,
 }
 
 VlessDartPlugin::~VlessDartPlugin() {
-  // Before anything it would act on is taken apart.
-  session_end_.reset();
-  // Stop first, window second. Stop joins the reader thread, so nothing can
-  // be appended after it returns -- and while the window still exists the
+  // Detach and nothing more. The tunnel belongs to the service and stays up
+  // for as long as the user left it up; quitting from the app disconnects
+  // first, from Dart.
+  //
+  // Detach first, window second. Detach joins the reader thread, so nothing
+  // can be appended after it returns -- and while the window still exists the
   // reader posts to it rather than taking OnCoreLine's fallback, which would
   // drain on the reader thread and touch channels during engine teardown.
   // Whatever it posts is simply never dispatched.
-  core_.Stop();
-  // A core that unwound in time has taken its rule with it and this finds
-  // nothing. One that had to be terminated has not: quitting while a connect
-  // is still probing a slow exit is enough to outlast the grace period.
-  RemoveDnsRule(kCoreDnsRule);
+  core_.Detach();
   if (window_ != nullptr) {
     DestroyWindow(window_);
     window_ = nullptr;
@@ -206,8 +181,11 @@ void VlessDartPlugin::HandleMethodCall(
   const std::string& method = call.method_name();
 
   if (method == "initialize" || method == "setupTunnel") {
-    // Nothing to prepare: Windows has no persistent tunnel profile, and the
-    // Apple-only arguments are ignored exactly as they are on Android.
+    // No tunnel profile to prepare, and the Apple-only arguments are ignored
+    // exactly as they are on Android. What there can be is a tunnel the
+    // service kept up while the app was away: attached to now, the status
+    // the app asks for next is that tunnel's.
+    AttachIfRunning();
     result->Success(flutter::EncodableValue(true));
     return;
   }
@@ -217,7 +195,7 @@ void VlessDartPlugin::HandleMethodCall(
     // connect when this says no, and that path can call
     // _resolveExistingConnection, whose failure handler disconnects a tunnel
     // that is already up -- tearing one down mid-connect on a reconnect.
-    result->Success(flutter::EncodableValue(core_.Running()));
+    result->Success(flutter::EncodableValue(core_.Attached()));
     return;
   }
 
@@ -227,10 +205,11 @@ void VlessDartPlugin::HandleMethodCall(
   }
 
   if (method == "disconnect" || method == "removeTunnelConfiguration") {
-    // The core is left running and torn down only in the destructor. Stopping
-    // the process here would block the platform thread until it exited, and
-    // the status the caller is waiting for arrives from the core anyway.
-    if (!core_.Running() || !SendCommand({{"cmd", "stop"}})) {
+    // A tunnel the service kept while the app was away is still this app's
+    // to end. The service itself is left running: it stops on its own once
+    // idle, and the status the caller is waiting for arrives from it anyway.
+    AttachIfRunning();
+    if (!core_.Attached() || !SendCommand({{"cmd", "stop"}})) {
       PublishStatus("disconnected");
     }
     result->Success(flutter::EncodableValue());
@@ -284,7 +263,7 @@ void VlessDartPlugin::Connect(
 
 void VlessDartPlugin::Statistics(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
-  if (!core_.Running()) {
+  if (!core_.Attached()) {
     result->Success(flutter::EncodableValue());
     return;
   }
@@ -298,12 +277,52 @@ void VlessDartPlugin::Statistics(
 }
 
 bool VlessDartPlugin::EnsureCoreRunning(std::string* error) {
-  if (core_.Running()) {
-    return true;
+  std::string greeting;
+  if (!core_.Ensure(
+          CoreExecutablePath(),
+          [this](const std::string& line) { OnCoreLine(line); }, &greeting,
+          error)) {
+    return false;
   }
-  return core_.Start(
-      CoreExecutablePath(),
-      [this](const std::string& line) { OnCoreLine(line); }, error);
+  if (!greeting.empty()) {
+    ApplyGreeting(greeting);
+  }
+  return true;
+}
+
+void VlessDartPlugin::AttachIfRunning() {
+  std::string greeting;
+  std::string error;
+  if (core_.AttachIfRunning(
+          [this](const std::string& line) { OnCoreLine(line); }, &greeting,
+          &error)) {
+    if (!greeting.empty()) {
+      ApplyGreeting(greeting);
+    }
+    return;
+  }
+  if (!error.empty()) {
+    OutputDebugStringA(("vless_dart: attach failed: " + error + "\n").c_str());
+  }
+}
+
+void VlessDartPlugin::ApplyGreeting(const std::string& greeting) {
+  // Safe to trace anywhere: an event name, a version and a status.
+  OutputDebugStringA(("vless_dart <- " + greeting + "\n").c_str());
+
+  Fields fields;
+  if (!Decode(greeting, &fields)) {
+    return;
+  }
+  const auto event = fields.find("event");
+  const auto status = fields.find("status");
+  if (event == fields.end() || event->second != "ready" ||
+      status == fields.end() || status->second.empty()) {
+    return;
+  }
+  // A tunnel already up -- kept while the app was away, or brought up by
+  // another instance of it -- is told here and nowhere else.
+  PublishStatus(status->second);
 }
 
 bool VlessDartPlugin::SendCommand(const Fields& fields) {
@@ -320,12 +339,9 @@ bool VlessDartPlugin::SendCommand(const Fields& fields) {
 
 void VlessDartPlugin::OnCoreLine(const std::string& line) {
 #ifdef _DEBUG
-  // Debug builds only. This is everything the core writes, not just the
-  // protocol, and the libraries inside it log each connection they carry
-  // with its destination. Debug output can be read by any process in the
-  // session, so in a release build that would be a browsing record on offer.
+  // Debug builds only, for the counters Drain leaves out of release traces.
   OutputDebugStringA(
-      ("vless_dart <- " + (line.empty() ? "<core exited>" : line) + "\n")
+      ("vless_dart <- " + (line.empty() ? "<core gone>" : line) + "\n")
           .c_str());
 #endif
 
@@ -359,27 +375,26 @@ void VlessDartPlugin::Drain() {
     }
 
     if (line.empty()) {
-      // The core exited. Anything still waiting on it never gets an answer.
-      FailPending("the core exited");
-      // It is only ever stopped by the destructor, after which nothing
-      // drains, or for the end of the session. Otherwise reaching here means
-      // it went on its own: a crash, or something killed it. If that took a tunnel with it, or a start that
-      // was never answered, "disconnected" alone gives no reason -- and for
-      // the unanswered start it is not even an event, being the status
-      // already.
-      if (!session_ending_ && (status_ != "disconnected" || awaiting_start_) &&
-          status_sink_) {
+      // The service closed the pipe. Anything still waiting on it never gets
+      // an answer.
+      FailPending("the core went away");
+      // It never does that to an attached client while it has work, and a
+      // stop from the Service Control Manager reports disconnected before it
+      // goes. Reaching here with a tunnel up, or a start never answered,
+      // means it crashed or was killed, and "disconnected" alone gives no
+      // reason -- for the unanswered start it is not even an event, being the
+      // status already.
+      if ((status_ != "disconnected" || awaiting_start_) && status_sink_) {
         status_sink_->Error("core_exited",
-                            "the core exited unexpectedly with code " +
-                                std::to_string(core_.ExitCode()));
+                            "the VLESS service stopped unexpectedly");
       }
       awaiting_start_ = false;
-      // It was not asked to stop, so it did not unwind. Its adapter and
-      // routes went with the process; its DNS rule did not, and until it is
-      // gone nothing on the machine resolves. Skipped if a new core is
-      // already up: that one cleared the leftover itself as it started, and
-      // any rule there now is its own.
-      if (!core_.Running()) {
+      // A core that crashed did not unwind. Its adapter and routes went with
+      // the process; its DNS rule did not, and until it is gone nothing on
+      // the machine resolves. Only once the service is stopped, though: one
+      // already restarted cleared the leftover itself, and any rule there
+      // now is its own.
+      if (CoreService::Stopped()) {
         RemoveDnsRule(kCoreDnsRule);
       }
       PublishStatus("disconnected");
@@ -400,14 +415,8 @@ void VlessDartPlugin::Drain() {
       Dispatch(fields);
       continue;
     }
-    // Not a protocol line, and deliberately not surfaced. Xray's own logger
-    // writes to this same stdout, so a routine warning -- the WebSocket
-    // transport deprecation notice arrives on every connect -- would reach
-    // the app as a failure. Debug builds trace it in OnCoreLine.
-    //
-    // A Go panic also arrives this way and is worth surfacing, but telling
-    // the two apart needs the core's stderr on a pipe of its own rather than
-    // a guess about the text.
+    // Not a protocol line. The pipe carries nothing else, so this is a core
+    // newer than this plugin or a fault; either way not the app's business.
   }
 }
 

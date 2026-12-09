@@ -28,9 +28,8 @@ set(CORE_CACHE "${CMAKE_CURRENT_BINARY_DIR}/xray/${XRAY_CORE_TAG}")
 #
 # A release asset can be replaced under an existing tag, and the cache key is
 # only the tag, so without this a swapped file is fetched once and shipped
-# forever. The app links with /MANIFESTUAC:level='requireAdministrator' and
-# spawns vless_core.exe as a child, so that file runs with an elevated token:
-# it is the last thing that should be taken on trust from a URL.
+# forever. The plugin registers vless_core.exe as a service that runs as
+# LocalSystem: it is the last thing that should be taken on trust from a URL.
 set(XRAY_CORE_SHA256_vless_core.exe
   "8e0f5254b9e94c39c44c2be00944c2be0c89400a28491591be469b85cee6e72f")
 set(XRAY_CORE_SHA256_wintun.dll
@@ -92,12 +91,10 @@ resolve_core_asset("wintun.dll" WINTUN_DLL)
 list(APPEND PLUGIN_SOURCES
   "vless_dart_plugin.cpp"
   "vless_dart_plugin.h"
-  "core_process.cpp"
-  "core_process.h"
+  "core_service.cpp"
+  "core_service.h"
   "dns_policy.cpp"
   "dns_policy.h"
-  "session_end.cpp"
-  "session_end.h"
   "wire.cpp"
   "wire.h"
 )
@@ -148,30 +145,21 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 set(INSTALL_GTEST OFF CACHE BOOL "Disable installation of googletest" FORCE)
 FetchContent_MakeAvailable(googletest)
 
-# The wire protocol, the process handling around the core, the cleanup after
-# one, and noticing the session end. The plugin class itself needs a Flutter
-# engine, which belongs in integration tests.
+# The wire protocol, the connection to the core, and the cleanup after one.
+# The plugin class itself needs a Flutter engine, and registering the service
+# needs an elevated session and the real core; both belong in integration
+# tests.
 add_executable(${TEST_RUNNER}
   test/wire_test.cpp
-  test/core_process_test.cpp
+  test/core_service_test.cpp
   test/dns_policy_test.cpp
-  test/session_end_test.cpp
   "wire.cpp"
-  "core_process.cpp"
+  "core_service.cpp"
   "dns_policy.cpp"
-  "session_end.cpp"
 )
 apply_standard_settings(${TEST_RUNNER})
 target_include_directories(${TEST_RUNNER} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(${TEST_RUNNER} PRIVATE gtest_main gmock)
-
-# What core_process_test.cpp launches in place of vless_core.exe. The real one
-# needs an elevated session and a network to do anything at all. Built into
-# the runner's directory, which is where the test looks for it.
-set(TEST_HELPER "${PROJECT_NAME}_test_helper")
-add_executable(${TEST_HELPER} test/core_process_test_helper.cpp)
-apply_standard_settings(${TEST_HELPER})
-add_dependencies(${TEST_RUNNER} ${TEST_HELPER})
 
 include(GoogleTest)
 gtest_discover_tests(${TEST_RUNNER})

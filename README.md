@@ -4,24 +4,24 @@ VLESS client for Flutter on **iOS, macOS, Android and Windows**. The control
 plane; the tunnel engine lives in
 [vless-core](https://github.com/mysteriumnetwork/vless-core).
 
-On Windows the core runs as a child process, `vless_core.exe`, which needs
-administrator rights to create the wintun adapter and write routes. The app's
-own runner requests elevation; the example here does not, so run it from an
-elevated terminal or connect fails with "the core must run elevated to create
-a tunnel adapter".
+On Windows the core, `vless_core.exe`, runs as a Windows service that the
+plugin registers and starts, so the tunnel outlives the app. Registering a
+service needs administrator rights. The app's own runner requests elevation;
+the example here does not, so run it from an elevated terminal or connect fails
+with "OpenSCManager failed with 5".
 
 ## Platform support
 
 | | iOS | macOS | Android | Windows |
 | --- | --- | --- | --- | --- |
 | **Minimum version** | 15.0 | 13.0 | API 26 | 10, amd64 |
-| **Engine runs in** | packet tunnel extension | packet tunnel extension | the app process | a child process |
+| **Engine runs in** | packet tunnel extension | packet tunnel extension | the app process | a Windows service |
 | Connect / disconnect | ✅ | ✅ | ✅ | ✅ |
 | Status stream | ✅ | ✅ | ✅ | ✅ |
 | Tunnel statistics | ✅ | ✅ | ✅ | ✅ |
 | Readiness probe before `connected` | ✅ | ✅ | ✅ | ✅ |
 | `setupTunnel` prompts | VPN profile | VPN profile | VPN consent | nothing to prompt |
-| `checkTunnelConfiguration` | profile exists | profile exists | consent granted | core running |
+| `checkTunnelConfiguration` | profile exists | profile exists | consent granted | attached to the service |
 | Needs elevation | no | no | no | ✅ administrator |
 
 Linux is not supported.
@@ -152,11 +152,21 @@ app traffic
   ──VLESS/WS/TLS──▶ server
 ```
 
-The core is a **child process**, driven over a line protocol on stdin/stdout,
-because a Go panic — or tun2socks reaching zap's `Fatal` — calls `os.Exit`,
-which in-process would take the app down with it. It is held in a job object
-with `KILL_ON_JOB_CLOSE`, so an app crash cannot leave a configured adapter
-behind.
+The core is a **Windows service**, `MysteriumVPNVless`: out of process because
+a Go panic — or tun2socks reaching zap's `Fatal` — calls `os.Exit`, which
+in-process would take the app down with it, and a service so the tunnel belongs
+to neither the app nor its process. Quitting from the app disconnects first, as
+it does for WireGuard; a crash, Task Manager or a logoff leave the tunnel up,
+as they do for WireGuard's tunnel service.
+
+The plugin registers it as a demand-start LocalSystem service pointing at the
+`vless_core.exe` beside the runner, repointing it on every connect since a
+packaged app moves with each update. It speaks the line protocol over
+`\\.\pipe\MysteriumVPNVless`, which only SYSTEM and elevated administrators can
+open, and refuses a pipe served by any process but the service's. `initialize`
+attaches to a service that is already running, and the core greets it with the
+current status, so an app started again finds the tunnel it left. With no
+tunnel and nobody attached for 30 seconds, the service stops itself.
 
 Windows configures nothing for you. The core assigns the adapter's address,
 adds `0.0.0.0/1` and `128.0.0.0/1` (which beat the existing default route on
@@ -167,10 +177,13 @@ and the thing that stops the transport looping into its own tunnel.
 DNS needs an NRPT rule as well as an adapter setting: Windows queries every
 adapter's resolvers at once, and the LAN router is reached over an on-link
 `/24` that beats the tunnel's `/1` halves. The rule is removed on disconnect,
-on core death and at session end, and a leftover is cleared at startup.
+on a service stop and at shutdown. A core that crashes cannot remove it, so the
+service is set to restart once after a crash, and the restarted core clears it
+on its way up; the plugin clears a leftover too, at startup and when the
+service goes away under it, but only once the service is stopped.
 
-`vless_core.exe` needs **administrator rights** to create the adapter and write
-routes. The app's runner requests elevation and the core inherits it.
+Registering the service needs **administrator rights**. The app's runner
+requests elevation; the service itself runs as LocalSystem.
 
 ## The tunnel engine
 
@@ -191,10 +204,15 @@ in a `vless://` URI, so `--dart-define=VLESS_URI=vless://...&host=...` delivers
 only the first query parameter and `type=ws` is lost. Quote the whole argument,
 or paste the URI into the example's text field and avoid the shell entirely.
 
-**The status goes `connecting` → `disconnected` with a reason about elevation**
-`vless_core.exe` could not create the wintun adapter. The app's runner requests
-administrator rights, but the example app does not — run it from an elevated
+**Connect fails with "OpenSCManager failed with 5"**
+Access denied: registering the service needs administrator rights. The app's
+runner requests them, but the example app does not — run it from an elevated
 terminal.
+
+**The tunnel stays up after the app is closed**
+By design: the service owns it. Call `disconnect` before quitting, as the
+Mysterium app does when quit from its tray menu, or stop the service with
+`sc stop MysteriumVPNVless`, which takes the tunnel down as a disconnect does.
 
 **The probe times out after eight seconds**
 `resolving ... through the tunnel timed out`. Usually a spent credential:
@@ -218,15 +236,15 @@ config pins `http/1.1`; if you are debugging a fork, check that first.
 
 **Windows has no DNS after a crash**
 The NRPT rule points every lookup on the machine at a resolver inside the
-tunnel. It is cleared on disconnect, on core death, at session end and at
+tunnel. It is cleared on disconnect, on a service stop or crash, and at
 startup — but a build predating that handling leaves one behind.
 `Get-DnsClientNrptRule` shows it.
 
 **Nothing at all on the status stream**
 On Windows, core events reach the plugin's queue and are drained on the
 platform thread via a message-only window. If events stop arriving while the
-core is plainly running, that path is the first suspect — `OutputDebugStringA`
-traces every line the core sends, visible in DebugView.
+service is plainly running, that path is the first suspect —
+`OutputDebugStringA` traces every event the core sends, visible in DebugView.
 
 ## Development
 
@@ -254,9 +272,10 @@ for.
 
 The Windows tests live in `windows/test` and run on a Windows machine as part of
 building the example: `flutter build windows --debug` in `example`, then
-`vless_dart_test.exe` from the build tree. They start, stop and kill a stand-in
-for the core, built beside the runner, so they need neither elevation nor a
-network.
+`vless_dart_test.exe` from the build tree. They speak to a stand-in for the
+core's pipe, served from the test itself, so they need neither elevation nor a
+network. Registering and starting the real service does need both, and is
+checked by hand.
 
 CI builds every platform's native code and runs each of these suites. None of
 it brings a tunnel up: that takes a device, a VPN entitlement or an elevated
