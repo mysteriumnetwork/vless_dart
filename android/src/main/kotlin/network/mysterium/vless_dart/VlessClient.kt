@@ -227,14 +227,7 @@ object VlessClient {
         }
 
         val prepared = XrayConfigPreparer.prepare(rawConfig)
-        // IPv4 only: getByName returns whichever family the resolver sorts
-        // first, so a dual-stack server would pin an AAAA the exits cannot use.
-        val resolved = InetAddress.getAllByName(prepared.serverAddress)
-            .filterIsInstance<Inet4Address>()
-            .firstOrNull()
-            ?.hostAddress
-            ?: throw IllegalStateException("cannot resolve ${prepared.serverAddress} to IPv4")
-        XrayConfigPreparer.pinServerAddress(prepared.config, resolved)
+        XrayConfigPreparer.pinServerAddress(prepared.config, resolveIPv4(prepared.serverAddress))
 
         // Resolution can take seconds, and a disconnect during it found
         // nothing to stop. It still has to win, or the tunnel comes up after
@@ -265,6 +258,47 @@ object VlessClient {
             throw e
         }
     }
+
+    /**
+     * Asks `:vless` to move the live tunnel to the server in [rawConfig],
+     * without taking it down.
+     *
+     * Resolved here as for a connect, but through the live tunnel, whose old
+     * server carries traffic until the core replaces it. Throws when the move
+     * did not happen; the tunnel is then up and carrying nothing.
+     */
+    suspend fun switchServer(rawConfig: String) = withContext(lifecycle) {
+        val teardownsBefore = teardowns.get()
+        check(status == ConnectionStatus.connected) { "no tunnel to switch" }
+        val core = link?.core ?: throw IllegalStateException("not linked to the core")
+
+        val config = JSONObject(rawConfig)
+        XrayConfigPreparer.pinServerAddress(
+            config,
+            resolveIPv4(XrayConfigPreparer.serverAddress(config)),
+        )
+        check(teardowns.get() == teardownsBefore) { "switch cancelled by a disconnect" }
+
+        val failure = try {
+            core.switchServer(config.toString())
+        } catch (e: RemoteException) {
+            "core unreachable: ${e.message}"
+        }
+        if (failure != null) {
+            throw IllegalStateException(failure)
+        }
+    }
+
+    /**
+     * IPv4 only: getByName returns whichever family the resolver sorts first,
+     * so a dual-stack server would pin an AAAA the exits cannot use.
+     */
+    private fun resolveIPv4(host: String): String =
+        InetAddress.getAllByName(host)
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull()
+            ?.hostAddress
+            ?: throw IllegalStateException("cannot resolve $host to IPv4")
 
     /**
      * Asks `:vless` to tear down. Safe to call when nothing is running.

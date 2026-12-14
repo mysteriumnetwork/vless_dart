@@ -94,8 +94,9 @@ class VlessDart {
   /// [config] and [dnsAddress] are as for [connect]. Unlike [connect], this
   /// resolves only once the new server carries traffic.
   ///
-  /// Returns false when this platform cannot move a tunnel (Windows only, for
-  /// now): disconnect and connect instead. Throws when the move was tried and
+  /// Returns false when the tunnel cannot be moved in place (Linux, or an Apple
+  /// extension built before the switch): disconnect and connect instead. Throws
+  /// when the move was tried and
   /// failed; the tunnel is then still up but carries nothing, and the caller
   /// disconnects or connects again.
   Future<bool> switchServer(String config, {String? dnsAddress}) async {

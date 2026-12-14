@@ -35,4 +35,26 @@ final class VPNUtilsTests: XCTestCase {
         let worstCase = Double(VPNUtils.startAttemptLimit - 1) * VPNUtils.startRetryDelay
         XCTAssertLessThanOrEqual(worstCase, 0.5)
     }
+
+    /// An extension from before the switch ignores the request: the caller
+    /// falls back to a reconnect instead of treating it as a failed switch.
+    func testAnExtensionWithoutTheSwitchCannotSwitch() throws {
+        XCTAssertEqual(try VPNUtils.switchOutcome(nil).get(), false)
+    }
+
+    func testASwitchedReplyIsAMove() throws {
+        let reply = Data(#"{"switched":true}"#.utf8)
+        XCTAssertEqual(try VPNUtils.switchOutcome(reply).get(), true)
+    }
+
+    func testAnErrorReplyCarriesTheExtensionsReason() {
+        let reply = Data(#"{"error":"probeFailed(\"timeout\")"}"#.utf8)
+        XCTAssertThrowsError(try VPNUtils.switchOutcome(reply).get()) { error in
+            XCTAssertEqual(error.localizedDescription, #"probeFailed("timeout")"#)
+        }
+    }
+
+    func testAnUnreadableReplyIsAFailure() {
+        XCTAssertThrowsError(try VPNUtils.switchOutcome(Data("nope".utf8)).get())
+    }
 }

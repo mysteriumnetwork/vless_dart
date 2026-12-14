@@ -123,6 +123,24 @@ public class VlessDartPlugin: NSObject, FlutterPlugin {
                 }
             }
 
+        case "switchServer":
+            guard initialized else {
+                result(FlutterError(code: "-1", message: "VLESS engine must be initialized", details: nil))
+                return
+            }
+            guard let config = (call.arguments as? [String: Any])?["config"] as? String else {
+                result(FlutterError(code: "-2", message: "Config is empty or nil", details: nil))
+                return
+            }
+            VlessDartPlugin.utils.switchServer(config: config) { outcome in
+                switch outcome {
+                case let .success(switched):
+                    result(switched)
+                case let .failure(error):
+                    result(FlutterError(code: "97", message: error.localizedDescription, details: nil))
+                }
+            }
+
         case "disconnect":
             VlessDartPlugin.utils.stopVPN()
             result(nil)

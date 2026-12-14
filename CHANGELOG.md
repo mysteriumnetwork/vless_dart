@@ -15,10 +15,15 @@
 * Windows: the plugin no longer stops the core at the end of the session.
   The service takes the tunnel down itself when the machine shuts down.
 * `switchServer` moves a connected tunnel to another server without taking it
-  down, for a location change that lands on another gateway. Windows only: it
-  replaces the proxy behind the service's tunnel and answers once the new
-  server passes the connect's probes. Elsewhere it returns `false`, and the
-  caller disconnects and connects as before.
+  down, for a location change that lands on another gateway. It replaces the
+  proxy behind the tunnel and answers once the new server passes the connect's
+  probes. Where it cannot, it returns `false`, and the caller disconnects and
+  connects as before.
+* Android: the switch runs in the `:vless` process behind the same VPN
+  interface, and the traffic counters carry on across it.
+* iOS and macOS: the switch is a message to the packet tunnel extension, which
+  needs vless-core 1.5.0 or later. An older extension ignores it, and the call
+  returns `false`.
 * Needs core `xray-v26.3.27-12` or later, the first with the service.
 
 ## 0.4.3
