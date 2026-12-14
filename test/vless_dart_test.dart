@@ -142,4 +142,58 @@ void main() {
   test('checkTunnelConfiguration passes through', () async {
     expect(await VlessDart().checkTunnelConfiguration(), isTrue);
   });
+
+  group('switchServer', () {
+    void answer(Future<Object?> Function() switchServer) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (MethodCall call) async {
+          calls.add(call);
+          return call.method == 'switchServer' ? switchServer() : null;
+        },
+      );
+    }
+
+    test('sends the built Xray config, with the resolver, and reports the move', () async {
+      answer(() async => true);
+      final vless = await initialized();
+
+      expect(await vless.switchServer(testnetUri, dnsAddress: '1.1.1.3'), isTrue);
+
+      final call = calls.firstWhere((MethodCall c) => c.method == 'switchServer');
+      final raw = (call.arguments as Map<dynamic, dynamic>)['config'] as String;
+      expect(raw.contains('vless://'), isFalse);
+      expect(raw.contains('1.1.1.3'), isTrue);
+      expect(calls.where((MethodCall c) => c.method == 'connect'), isEmpty);
+    });
+
+    test('is false on a platform that cannot move a tunnel', () async {
+      answer(() async => throw MissingPluginException());
+      final vless = await initialized();
+
+      expect(await vless.switchServer(testnetUri), isFalse);
+    });
+
+    test('throws when the move was tried and failed', () async {
+      answer(() async => throw PlatformException(code: 'err_core', message: 'probe failed'));
+      final vless = await initialized();
+
+      await expectLater(vless.switchServer(testnetUri), throwsException);
+    });
+
+    test('before initialize throws', () async {
+      expect(() => VlessDart().switchServer(testnetUri), throwsStateError);
+    });
+
+    test('rejects an unsupported transport before touching the channel', () async {
+      final vless = await initialized();
+      await expectLater(
+        vless.switchServer(
+          'vless://f7422437-7044-4599-8165-5f7ae7311fc4@a.com?type=grpc&security=tls',
+        ),
+        throwsA(isA<UnsupportedVlessConfigException>()),
+      );
+      expect(calls.where((MethodCall c) => c.method == 'switchServer'), isEmpty);
+    });
+  });
 }

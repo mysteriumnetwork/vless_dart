@@ -20,6 +20,7 @@ with "OpenSCManager failed with 5".
 | Status stream | ✅ | ✅ | ✅ | ✅ |
 | Tunnel statistics | ✅ | ✅ | ✅ | ✅ |
 | Readiness probe before `connected` | ✅ | ✅ | ✅ | ✅ |
+| `switchServer` without a teardown | — | — | — | ✅ |
 | `setupTunnel` prompts | VPN profile | VPN profile | VPN consent | nothing to prompt |
 | `checkTunnelConfiguration` | profile exists | profile exists | consent granted | attached to the service |
 | Needs elevation | no | no | no | ✅ administrator |
@@ -63,6 +64,14 @@ await vpn.disconnect();
 
 `connect` takes the **raw URI**; parsing happens in Dart so a malformed or
 unsupported config fails before anything reaches the platform.
+
+`switchServer(uri)` moves a connected tunnel to another server without taking
+it down, for a location change that lands on another server: the tunnel stays
+in place while the proxy behind it is replaced, so nothing leaves by the
+device's own address in between. It resolves once the new server carries
+traffic. It returns `false` where the platform cannot do this (everywhere but
+Windows, for now), and throws when the move failed, leaving the tunnel up and
+carrying nothing; either way, disconnect and connect instead.
 
 > Credentials rotate per connection. Always connect with the URI from the latest
 > API response — never cache or replay one.

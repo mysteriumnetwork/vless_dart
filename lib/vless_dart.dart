@@ -78,12 +78,7 @@ class VlessDart {
       throw StateError('VlessDart must be initialized before connecting');
     }
 
-    final xray = jsonEncode(
-      XrayConfig.build(
-        VlessUri.parse(config),
-        dnsServers: dnsAddress == null ? XrayConfig.defaultDnsServers : <String>[dnsAddress],
-      ),
-    );
+    final xray = _xrayConfig(config, dnsAddress);
 
     try {
       await _channelControl.invokeMethod('connect', <String, dynamic>{'config': xray});
@@ -91,6 +86,45 @@ class VlessDart {
       throw ArgumentError('Failed to connect VPN: ${e.message}');
     }
   }
+
+  /// Moves a connected tunnel to the server in [config] without taking it
+  /// down, so nothing leaves by the device's own address on the way. For a
+  /// location change that lands on another server.
+  ///
+  /// [config] and [dnsAddress] are as for [connect]. Unlike [connect], this
+  /// resolves only once the new server carries traffic.
+  ///
+  /// Returns false when this platform cannot move a tunnel (Windows only, for
+  /// now): disconnect and connect instead. Throws when the move was tried and
+  /// failed; the tunnel is then still up but carries nothing, and the caller
+  /// disconnects or connects again.
+  Future<bool> switchServer(String config, {String? dnsAddress}) async {
+    if (!initialized) {
+      throw StateError('VlessDart must be initialized before switching servers');
+    }
+
+    final xray = _xrayConfig(config, dnsAddress);
+
+    try {
+      final switched = await _channelControl.invokeMethod<bool>('switchServer', <String, dynamic>{
+        'config': xray,
+      });
+      return switched ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      throw Exception('switchServer failed: ${e.message}');
+    }
+  }
+
+  /// Parsed here so a malformed or unsupported URI fails before anything
+  /// reaches the platform.
+  static String _xrayConfig(String config, String? dnsAddress) => jsonEncode(
+    XrayConfig.build(
+      VlessUri.parse(config),
+      dnsServers: dnsAddress == null ? XrayConfig.defaultDnsServers : <String>[dnsAddress],
+    ),
+  );
 
   /// Disconnect from the VPN.
   ///

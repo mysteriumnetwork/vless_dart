@@ -14,6 +14,11 @@
   leftover rule only once the service is stopped, never a live tunnel's.
 * Windows: the plugin no longer stops the core at the end of the session.
   The service takes the tunnel down itself when the machine shuts down.
+* `switchServer` moves a connected tunnel to another server without taking it
+  down, for a location change that lands on another gateway. Windows only: it
+  replaces the proxy behind the service's tunnel and answers once the new
+  server passes the connect's probes. Elsewhere it returns `false`, and the
+  caller disconnects and connects as before.
 * Needs core `xray-v26.3.27-12` or later, the first with the service.
 
 ## 0.4.3
