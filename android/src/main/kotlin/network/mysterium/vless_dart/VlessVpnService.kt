@@ -80,6 +80,13 @@ class VlessVpnService : VpnService() {
         }
 
         val prepared = preparedFrom(intent) ?: run {
+            if (sessionAccepted) {
+                // The system starting the app's VPN while this one is up, as
+                // Always-on does when it is switched on. There is nothing to
+                // bring up, and the session it would otherwise end is live.
+                Log.w(TAG, "start with no prepared config while a session is live, ignoring")
+                return START_STICKY
+            }
             // A system-redelivered start, with no config left to bring up.
             Log.w(TAG, "start with no prepared config, stopping")
             VlessBackend.disconnect()
