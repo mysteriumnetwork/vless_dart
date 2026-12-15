@@ -130,8 +130,8 @@ jobs:
         run: flutter build windows --debug
 
       # The golden vector here is the only guard against the C++ and Go wire
-      # encoders drifting apart. The rest starts, stops and kills a stand-in
-      # for the core, which is as much of that code as runs without elevation.
+      # encoders drifting apart. The rest speaks to a stand-in for the core's
+      # pipe, which is as much of that code as runs without the real service.
       - name: Plugin tests
         working-directory: example
         shell: pwsh
