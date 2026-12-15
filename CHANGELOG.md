@@ -26,6 +26,16 @@
   returns `false`.
 * Needs core `xray-v26.3.27-12` or later, the first with the service.
 
+## 0.4.4
+
+* Android: a start without a config no longer ends a live session. The system
+  sends one when it starts the app's VPN itself, as Always-on VPN does when it
+  is switched on; the service took it for a redelivered start and tore the
+  tunnel down. It is now ignored while a session is up, and still stops the
+  service when none is.
+* The README and the manifest note that Android applies the service's
+  Always-on opt-out to the whole app, and how a host overrides it.
+
 ## 0.4.3
 
 * Windows: a tunnel that carries nothing no longer reports connected. Before

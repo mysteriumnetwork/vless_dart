@@ -164,6 +164,24 @@ transport out of the tunnel it is carrying — one unprotected socket would loop
 There is no persistent profile. Consent is granted to the app and revoked from
 system settings, so `removeTunnelConfiguration` only disconnects.
 
+The service declines Always-on VPN: a start from the system carries no config,
+so there is nothing to bring up. Android applies that to the whole app,
+including any VPN services the host declares itself, and greys out the setting
+with "Not supported by this app". A host whose own services do support
+Always-on can override it:
+
+```xml
+<service android:name="network.mysterium.vless_dart.VlessVpnService">
+    <meta-data
+        android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+        android:value="true"
+        tools:replace="android:value" />
+</service>
+```
+
+A start without a config then stops the service if no session is up, and is
+ignored while one is live.
+
 ### Windows
 
 ```
