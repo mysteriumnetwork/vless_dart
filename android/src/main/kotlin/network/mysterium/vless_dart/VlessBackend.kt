@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -75,6 +76,20 @@ object VlessBackend {
 
     @Volatile
     private var service: VlessVpnService? = null
+
+    /**
+     * The running config. A switch serves its replacement on the same SOCKS
+     * port and credentials, which the bridge stays connected to. Only touched
+     * on [lifecycle].
+     */
+    private var session: XrayConfigPreparer.Prepared? = null
+
+    /**
+     * What the Xray instances a switch replaced had counted, so the session's
+     * counters keep growing across a switch instead of starting over.
+     */
+    private var carried = 0L to 0L
+    private val countersLock = Any()
 
     /** Set by the service, which is the only way into this process. */
     @Volatile
@@ -140,6 +155,11 @@ object VlessBackend {
         override fun announce() {
             this@VlessBackend.announce()
         }
+
+        // Blocks this binder thread for the switch, as the caller is blocked.
+        override fun switchServer(config: String?): String? =
+            runCatching { runBlocking(lifecycle) { moveTunnel(config.orEmpty()) } }
+                .getOrElse { it.message ?: it.javaClass.simpleName }
     }
 
     /**
@@ -175,6 +195,7 @@ object VlessBackend {
         prepared: XrayConfigPreparer.Prepared,
     ): Boolean {
         var fd = -1
+        synchronized(countersLock) { carried = 0L to 0L }
         try {
             // IPv6 is captured rather than left out. An address family with
             // no route does not get dropped, it falls through to the physical
@@ -227,6 +248,7 @@ object VlessBackend {
                 throw e
             }
 
+            session = prepared
             setStatus(ConnectionStatus.connected)
             return true
         } catch (e: Exception) {
@@ -237,6 +259,42 @@ object VlessBackend {
             }
             setStatus(ConnectionStatus.disconnected)
             return false
+        }
+    }
+
+    /**
+     * Replaces Xray behind the live tunnel with one for the server in [raw].
+     *
+     * The VPN interface and the tun2socks bridge stay up, and Xray's sockets
+     * are protected one by one, so the interface's routes never name the
+     * server and nothing at the system level changes. Until the new server
+     * passes the probe, traffic is captured and fails rather than leaving
+     * outside the tunnel; a failure leaves it so, for the app to replace the
+     * tunnel. On [lifecycle], so a stop queues behind it.
+     */
+    private fun moveTunnel(raw: String): String? {
+        val current = session
+        if (current == null || status != ConnectionStatus.connected) {
+            return "no tunnel to switch"
+        }
+        val next = try {
+            XrayConfigPreparer.prepare(raw, current.socksPort, current.username, current.password)
+        } catch (e: Exception) {
+            return "unusable config: ${e.message}"
+        }
+        return try {
+            synchronized(countersLock) {
+                val (up, down) = xrayCounters()
+                carried = carried.first + up to carried.second + down
+                XRay.stop()
+            }
+            XRay.start(next.config.toString().toByteArray())
+            session = next
+            XRay.probe(PROBE_DOMAIN, PROBE_TIMEOUT_MS)
+            null
+        } catch (e: Exception) {
+            Log.e(TAG, "failed to switch server", e)
+            e.message ?: e.javaClass.simpleName
         }
     }
 
@@ -257,6 +315,8 @@ object VlessBackend {
         runCatching { XRay.stopTun2Socks() }.onFailure { Log.w(TAG, "stopTun2Socks", it) }
         runCatching { XRay.stop() }.onFailure { Log.w(TAG, "XRay.stop", it) }
         runCatching { XRay.setProtector(null) }
+        session = null
+        synchronized(countersLock) { carried = 0L to 0L }
 
         service?.let { host ->
             service = null
@@ -310,7 +370,13 @@ object VlessBackend {
      *
      * Only this process can read them; the plugin asks through [binder].
      */
-    fun counters(): Pair<Long, Long> {
+    fun counters(): Pair<Long, Long> = synchronized(countersLock) {
+        val (up, down) = xrayCounters()
+        carried.first + up to carried.second + down
+    }
+
+    /** The running Xray instance's own counters, which a switch starts over. */
+    private fun xrayCounters(): Pair<Long, Long> {
         if (!XRay.isRunning()) {
             return 0L to 0L
         }

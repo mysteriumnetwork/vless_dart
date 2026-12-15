@@ -20,6 +20,7 @@ with "OpenSCManager failed with 5".
 | Status stream | ✅ | ✅ | ✅ | ✅ |
 | Tunnel statistics | ✅ | ✅ | ✅ | ✅ |
 | Readiness probe before `connected` | ✅ | ✅ | ✅ | ✅ |
+| `switchServer` without a teardown | ✅ | ✅ | ✅ | ✅ |
 | `setupTunnel` prompts | VPN profile | VPN profile | VPN consent | nothing to prompt |
 | `checkTunnelConfiguration` | profile exists | profile exists | consent granted | attached to the service |
 | Needs elevation | no | no | no | ✅ administrator |
@@ -63,6 +64,28 @@ await vpn.disconnect();
 
 `connect` takes the **raw URI**; parsing happens in Dart so a malformed or
 unsupported config fails before anything reaches the platform.
+
+`switchServer(uri)` moves a connected tunnel to another server without taking
+it down, for a location change that lands on another server: the tunnel stays
+in place while the proxy behind it is replaced, so nothing leaves by the
+device's own address in between. It resolves once the new server carries
+traffic. It returns `false` where the tunnel cannot be moved in place (an Apple
+extension built against a vless-core from before the switch), and throws when
+the move failed, leaving the tunnel up and carrying nothing; either way,
+disconnect and connect instead.
+
+What stays and what is replaced, per platform:
+
+- **Windows:** the adapter, its routes and the DNS rule stay; the core moves the
+  host route that keeps the server outside the tunnel.
+- **Android:** the VPN interface stays untouched. Xray's sockets are protected
+  one by one, so no route names the server.
+- **iOS and macOS:** the utun and the bridge stay; the extension re-applies its
+  network settings so the new server's addresses leave the tunnel's routes.
+
+Everywhere, only Xray is restarted, on the session's SOCKS port and
+credentials, and the call resolves once the new server passes the connect's
+probe.
 
 > Credentials rotate per connection. Always connect with the URI from the latest
 > API response — never cache or replay one.

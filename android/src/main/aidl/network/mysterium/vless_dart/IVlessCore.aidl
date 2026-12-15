@@ -14,4 +14,11 @@ interface IVlessCore {
 
     /** Re-sends the status broadcast if a session is live, and not otherwise. */
     oneway void announce();
+
+    /**
+     * Moves the live tunnel to the server in a prepared config whose address is
+     * already an IP literal. Blocks until the new server passes the probe.
+     * Null when it did; otherwise why not, with the tunnel up and carrying nothing.
+     */
+    String switchServer(String config);
 }

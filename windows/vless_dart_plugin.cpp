@@ -204,6 +204,11 @@ void VlessDartPlugin::HandleMethodCall(
     return;
   }
 
+  if (method == "switchServer") {
+    SwitchServer(call, std::move(result));
+    return;
+  }
+
   if (method == "disconnect" || method == "removeTunnelConfiguration") {
     // A tunnel the service kept while the app was away is still this app's
     // to end. The service itself is left running: it stops on its own once
@@ -259,6 +264,37 @@ void VlessDartPlugin::Connect(
   // Resolves once the tunnel has been requested to start, not once it is up,
   // matching Android. Failures arrive on the status stream.
   result->Success(flutter::EncodableValue());
+}
+
+void VlessDartPlugin::SwitchServer(
+    const flutter::MethodCall<flutter::EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  const auto* arguments = std::get_if<flutter::EncodableMap>(call.arguments());
+  const flutter::EncodableValue* config_value =
+      arguments == nullptr ? nullptr : ValueOrNull(*arguments, "config");
+  const auto* config =
+      config_value == nullptr ? nullptr : std::get_if<std::string>(config_value);
+
+  if (config == nullptr || config->empty()) {
+    result->Error("err_config_empty", "No config provided");
+    return;
+  }
+
+  // Only a tunnel that is up can be moved, and only through a core this app
+  // is attached to. Anything else is the caller's to connect instead.
+  if (!core_.Attached() || status_ != "connected") {
+    result->Error("err_not_connected", "no tunnel to switch");
+    return;
+  }
+
+  const std::string id = std::to_string(++next_request_id_);
+  if (!SendCommand({{"cmd", "switch"}, {"config", *config}, {"id", id}})) {
+    result->Error("err_core_write", "the core is not accepting commands");
+    return;
+  }
+  // Answered by event=switched, or by an error carrying this id. A stop that
+  // calls it off ends it through FailPending, with the status that follows.
+  pending_[id] = std::move(result);
 }
 
 void VlessDartPlugin::Statistics(
@@ -460,6 +496,20 @@ void VlessDartPlugin::Dispatch(const Fields& fields) {
                              ",\"totalDownload\":" +
                              Counter(downlink, fields.end()) + "}";
     waiting->second->Success(flutter::EncodableValue(json));
+    pending_.erase(waiting);
+    return;
+  }
+
+  if (event->second == "switched") {
+    const auto id = fields.find("id");
+    if (id == fields.end()) {
+      return;
+    }
+    const auto waiting = pending_.find(id->second);
+    if (waiting == pending_.end()) {
+      return;
+    }
+    waiting->second->Success(flutter::EncodableValue(true));
     pending_.erase(waiting);
     return;
   }

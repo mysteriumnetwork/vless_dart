@@ -15,6 +15,10 @@ import os
 /// second Go runtime — in alongside WireGuard's, which fails to link.
 private let vlessStatsProviderMessage = "VLESS_STATS"
 
+/// Mirrors `TunnelProviderMessages.switchServer`: this line, a newline, then
+/// the new Xray config.
+private let vlessSwitchProviderMessage = "VLESS_SWITCH"
+
 /// Owns the `NETunnelProviderManager` lifecycle.
 ///
 /// Adapted from `openvpn_dart`'s `VPNUtils`. The differences are deliberate:
@@ -304,6 +308,60 @@ class VPNUtils {
         } catch {
             respond(nil)
         }
+    }
+
+    /// Asks the extension to move the running tunnel to the server in `config`
+    /// without taking it down. True once the new server carries traffic,
+    /// false when the extension cannot switch, and an error when the switch
+    /// failed or never answered.
+    func switchServer(config: String, completion: @escaping (Result<Bool, Error>) -> Void) {
+        guard let session = providerManager?.connection as? NETunnelProviderSession,
+              session.status == .connected
+        else {
+            completion(.failure(Self.error(-13, "No connected tunnel to switch")))
+            return
+        }
+
+        // As in tunnelStatistics: the reply and the timeout both hop to main.
+        var didRespond = false
+        var timeout: DispatchWorkItem?
+        let respond: (Result<Bool, Error>) -> Void = { outcome in
+            DispatchQueue.main.async {
+                guard !didRespond else { return }
+                didRespond = true
+                timeout?.cancel()
+                timeout = nil
+                completion(outcome)
+            }
+        }
+        timeout = DispatchWorkItem {
+            respond(.failure(Self.error(-14, "The tunnel did not answer the switch")))
+        }
+
+        let message = Data((vlessSwitchProviderMessage + "\n").utf8) + Data(config.utf8)
+        do {
+            try session.sendProviderMessage(message) { response in
+                respond(Self.switchOutcome(response))
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.switchTimeout, execute: timeout!)
+        } catch {
+            respond(.failure(error))
+        }
+    }
+
+    /// Covers the extension's own limits: a lookup, up to 10 s for the network
+    /// settings and 8 s for the probe.
+    static let switchTimeout: TimeInterval = 30
+
+    static func switchOutcome(_ response: Data?) -> Result<Bool, Error> {
+        // An extension from before the switch answers nil to a message it
+        // does not know.
+        guard let response else { return .success(false) }
+        let reply = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any]
+        if reply?["switched"] as? Bool == true {
+            return .success(true)
+        }
+        return .failure(error(-15, reply?["error"] as? String ?? "Unreadable switch reply"))
     }
 
     func stopVPN() {

@@ -26,11 +26,16 @@ object XrayConfigPreparer {
         val serverAddress: String,
     )
 
-    fun prepare(raw: String): Prepared {
+    fun prepare(raw: String): Prepared =
+        prepare(raw, freeLoopbackPort(), randomHex(16), randomHex(32))
+
+    /**
+     * Prepares a config to serve on an inbound that already exists: a server
+     * switch keeps the session's port and credentials, because the tun2socks
+     * bridge in front of Xray stays connected to them.
+     */
+    fun prepare(raw: String, port: Int, username: String, password: String): Prepared {
         val config = JSONObject(raw)
-        val port = freeLoopbackPort()
-        val username = randomHex(16)
-        val password = randomHex(32)
 
         val inbounds = config.optJSONArray("inbounds")
             ?: throw IllegalArgumentException("config has no inbounds")
@@ -54,9 +59,12 @@ object XrayConfigPreparer {
             socksPort = port,
             username = username,
             password = password,
-            serverAddress = proxyVnext(config).getString("address"),
+            serverAddress = serverAddress(config),
         )
     }
+
+    /** The VLESS server as the config names it. */
+    fun serverAddress(config: JSONObject): String = proxyVnext(config).getString("address")
 
     /**
      * Replaces the proxy outbound's address with a resolved IP literal.

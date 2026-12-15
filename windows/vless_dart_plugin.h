@@ -41,6 +41,11 @@ class VlessDartPlugin : public flutter::Plugin {
   void Connect(
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  // Moves the running tunnel to another server. Answered once the core says
+  // the new server carries traffic, or that it could not.
+  void SwitchServer(
+      const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
   void Statistics(
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 

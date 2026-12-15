@@ -47,6 +47,34 @@ class XrayConfigPreparerTest {
         config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
 
     @Test
+    fun `a switch keeps the session's port and credentials`() {
+        val session = XrayConfigPreparer.prepare(rawConfig())
+        val next = XrayConfigPreparer.prepare(
+            rawConfig(),
+            session.socksPort,
+            session.username,
+            session.password,
+        )
+
+        assertEquals(session.socksPort, next.socksPort)
+        assertEquals(
+            session.socksPort,
+            next.config.getJSONArray("inbounds").getJSONObject(0).getInt("port"),
+        )
+        val account = socksSettings(next.config).getJSONArray("accounts").getJSONObject(0)
+        assertEquals(session.username, account.getString("user"))
+        assertEquals(session.password, account.getString("pass"))
+    }
+
+    @Test
+    fun `reads the server address from the proxy outbound`() {
+        assertEquals(
+            "vpn.example.com",
+            XrayConfigPreparer.serverAddress(JSONObject(rawConfig())),
+        )
+    }
+
+    @Test
     fun `binds the socks inbound to a real port`() {
         val prepared = XrayConfigPreparer.prepare(rawConfig())
 

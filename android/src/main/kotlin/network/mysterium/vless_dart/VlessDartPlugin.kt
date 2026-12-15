@@ -89,6 +89,7 @@ class VlessDartPlugin :
             "checkTunnelConfiguration" -> result.success(hasConsent())
             "setupTunnel" -> requestConsent(result)
             "connect" -> connect(call, result)
+            "switchServer" -> switchServer(call, result)
             // Android keeps no persistent profile: consent is granted to the
             // app and revoked from system settings, never by us.
             "disconnect", "removeTunnelConfiguration" -> {
@@ -116,6 +117,23 @@ class VlessDartPlugin :
             } catch (e: Exception) {
                 Log.e(TAG, "connect failed", e)
                 result.error("err_connect", e.message, null)
+            }
+        }
+    }
+
+    private fun switchServer(call: MethodCall, result: MethodChannel.Result) {
+        val config = call.argument<String>("config")
+        if (config.isNullOrEmpty()) {
+            result.error("err_config_empty", "No config provided", null)
+            return
+        }
+        scope.launch {
+            try {
+                VlessClient.switchServer(config)
+                result.success(true)
+            } catch (e: Exception) {
+                Log.e(TAG, "switchServer failed", e)
+                result.error("err_switch", e.message, null)
             }
         }
     }
