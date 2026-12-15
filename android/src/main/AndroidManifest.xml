@@ -37,6 +37,9 @@
 			  bring up and stops again immediately. With "block connections
 			  without VPN" that leaves the device offline, so the capability
 			  is declined until a config can be restored without a Dart call.
+			  Android applies this to the whole app: a host whose other VPN
+			  services support Always-on overrides it with tools:replace (see
+			  the README).
 			-->
 			<meta-data
 				android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
