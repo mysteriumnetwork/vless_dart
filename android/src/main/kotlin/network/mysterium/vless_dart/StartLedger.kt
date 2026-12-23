@@ -4,20 +4,17 @@ package network.mysterium.vless_dart
  * One [VlessVpnService] instance's starts, across a retire.
  *
  * The system's VPN binding can keep a stopped service alive and hand it the
- * next start, which then has to find it as a fresh instance would.
+ * next start, which then has to find it as a fresh instance would. Main
+ * thread only, so a retire cannot interleave with a start.
  */
 internal class StartLedger {
-    /** Main thread only. */
     var inForeground = false
 
-    /** Main thread only. */
     var sessionAccepted = false
 
-    @Volatile
     var lastStartId = -1
         private set
 
-    @Volatile
     private var retired = false
 
     /** Records a start; true when it reached a retired instance and reset it. */

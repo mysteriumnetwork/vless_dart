@@ -171,7 +171,7 @@ class VlessVpnService : VpnService() {
     override fun onBind(intent: Intent?): IBinder? =
         if (intent?.action == VlessIpc.ACTION_BIND) VlessBackend.binder else super.onBind(intent)
 
-    /** Called by the backend once the core is down. */
+    /** Called by the backend, on the main thread, once the core is down. */
     fun shutdown() {
         updateJob?.cancel()
         updateJob = null
