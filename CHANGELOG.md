@@ -1,3 +1,13 @@
+## 0.4.5
+
+* Android: a connect that reaches a service which has just stopped now brings
+  the tunnel up. The system's VPN binding can keep a stopped service alive for
+  a moment, and a connect arriving then skipped `startForeground()` and was
+  ignored: the connect hung, and Android killed the `:vless` process with
+  `ForegroundServiceDidNotStartInTimeException`. A quick reconnect, as when
+  switching servers, made this likely. Such a start now finds the service as a
+  new instance would, and a stop no longer discards a start queued after it.
+
 ## 0.4.4
 
 * Android: a start without a config no longer ends a live session. The system

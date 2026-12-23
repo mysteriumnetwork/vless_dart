@@ -31,10 +31,7 @@ class VlessVpnService : VpnService() {
     private val scope = CoroutineScope(Job() + Dispatchers.IO)
     private lateinit var notifications: NotificationHelper
     private var updateJob: Job? = null
-    private var startedInForeground = false
-
-    /** Whether this instance has already been given its one session. */
-    private var sessionAccepted = false
+    private val starts = StartLedger()
 
     override fun onCreate() {
         super.onCreate()
@@ -50,11 +47,11 @@ class VlessVpnService : VpnService() {
         // startForeground() has not run by then. Doing it here rather than
         // only in onStartCommand beats the deadline even when the main thread
         // is busy.
-        startedInForeground = notifications.startForegroundSafely(
+        starts.inForeground = notifications.startForegroundSafely(
             this,
             notifications.build(ConnectionStatus.connecting, 0, 0),
         )
-        if (!startedInForeground) {
+        if (!starts.inForeground) {
             // The contract can no longer be met; a destroying service makes
             // the system's timeout handler bail out instead of crashing.
             Log.e(TAG, "could not enter foreground, stopping")
@@ -63,12 +60,16 @@ class VlessVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!startedInForeground) {
-            startedInForeground = notifications.startForegroundSafely(
+        if (starts.begin(startId)) {
+            // Stopped but kept alive by the system's VPN binding: own the next session.
+            VlessBackend.onServiceCreated(this)
+        }
+        if (!starts.inForeground) {
+            starts.inForeground = notifications.startForegroundSafely(
                 this,
                 notifications.build(VlessBackend.status, 0, 0),
             )
-            if (!startedInForeground) {
+            if (!starts.inForeground) {
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -80,7 +81,7 @@ class VlessVpnService : VpnService() {
         }
 
         val prepared = preparedFrom(intent) ?: run {
-            if (sessionAccepted) {
+            if (starts.sessionAccepted) {
                 // The system starting the app's VPN while this one is up, as
                 // Always-on does when it is switched on. There is nothing to
                 // bring up, and the session it would otherwise end is live.
@@ -93,7 +94,7 @@ class VlessVpnService : VpnService() {
             return START_NOT_STICKY
         }
 
-        if (sessionAccepted) {
+        if (starts.sessionAccepted) {
             // The plugin only connects when it believes nothing is up, so
             // this is one whose view of us is stale. Bringing it up would
             // fail against the running core, and the cleanup for that failure
@@ -103,7 +104,7 @@ class VlessVpnService : VpnService() {
             VlessBackend.announce()
             return START_STICKY
         }
-        sessionAccepted = true
+        starts.sessionAccepted = true
 
         // Asynchronous on purpose: this callback runs on the main thread
         // and the bring-up blocks for seconds.
@@ -111,7 +112,7 @@ class VlessVpnService : VpnService() {
             if (started) {
                 startNotificationLoop()
             } else {
-                stopSelf()
+                stopSelf(starts.retire())
             }
         }
         return START_STICKY
@@ -174,8 +175,10 @@ class VlessVpnService : VpnService() {
     fun shutdown() {
         updateJob?.cancel()
         updateJob = null
+        // Retired before leaving the foreground, so a start landing in between begins afresh.
+        val lastStart = starts.retire()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelf(lastStart)
     }
 
     /** The user revoked VPN permission, or another VPN app took over. */
