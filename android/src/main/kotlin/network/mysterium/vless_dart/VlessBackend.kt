@@ -250,7 +250,7 @@ object VlessBackend {
      * stopping Xray first would strand in-flight packets against a proxy that
      * is already gone.
      */
-    private fun stopNow() {
+    private suspend fun stopNow() {
         if (_statusFlow.value != ConnectionStatus.disconnected) {
             setStatus(ConnectionStatus.disconnecting)
         }
@@ -262,7 +262,10 @@ object VlessBackend {
             service = null
             // Reached from onDestroy as well, where the service is already on
             // its way out and the stop calls have nothing left to act on.
-            runCatching { host.shutdown() }.onFailure { Log.w(TAG, "shutdown", it) }
+            // On main, so it cannot interleave with onStartCommand, and done before `disconnected`.
+            withContext(Dispatchers.Main) {
+                runCatching { host.shutdown() }.onFailure { Log.w(TAG, "shutdown", it) }
+            }
         }
         setStatus(ConnectionStatus.disconnected)
     }
