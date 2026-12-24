@@ -1,3 +1,18 @@
+## 0.4.6
+
+* Windows: a PC with IPv6 switched off through `DisabledComponents` connects.
+  Its tunnel adapter gets no IPv6 interface, so every connect failed with
+  "set addresses: Element not found". The tunnel now goes without IPv6 only
+  when nothing else on the machine has it either, so none can go around the
+  tunnel; otherwise the connect fails and names the interface that has IPv6.
+  A tunnel up without IPv6 is reported lost if IPv6 turns up elsewhere later.
+* Windows: Xray's SOCKS inbound gets a loopback port that UDP can bind as well
+  as TCP. Windows can reserve a port for UDP alone (Hyper-V, WinNAT, WSL and
+  Docker reserve ranges per protocol), so a connect could fail with
+  "listen udp 127.0.0.1:…: bind".
+* The core is `xray-v26.3.27-12` on Windows. Android stays on `-11` and Apple
+  on `-10`, since nothing changed for them.
+
 ## 0.4.5
 
 * Android: a connect that reaches a service which has just stopped now brings
