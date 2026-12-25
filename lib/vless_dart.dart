@@ -136,6 +136,10 @@ class VlessDart {
   }
 
   /// Status updates for the lifetime of the connection.
+  ///
+  /// A start or session that ends without a [disconnect] sends a `core_error`
+  /// [PlatformException] with the platform's reason ahead of the `disconnected`
+  /// it ends in. iOS before 16 cannot read the reason and sends the status alone.
   Stream<ConnectionStatus> statusStream() => _statusStream ??= _statusChannel
       .receiveBroadcastStream()
       .cast<String>()

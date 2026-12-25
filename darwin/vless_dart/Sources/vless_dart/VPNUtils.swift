@@ -28,11 +28,16 @@ class VPNUtils {
     var status: FlutterEventSink?
     private var vpnStatusObserver: NSObjectProtocol?
 
+    /// The last status seen, so a drop is told from a repeat. Main queue only, like the observer.
+    private var lastStatus = NEVPNStatus.invalid
+
     /// Invalidates a connect that is still settling its preferences or waiting
     /// on a retry. Without it a stop issued inside that window is a no-op on a
     /// connection that has not started yet, and the tunnel comes up afterwards.
     private var connectGeneration = 0
     private let connectGenerationLock = NSLock()
+    /// The generation the last connect began at; a stop since has moved past it.
+    private var connectStarted = 0
 
     /// NE completion handlers arrive on an unspecified queue, so the counter is
     /// guarded rather than confined to one.
@@ -40,7 +45,15 @@ class VPNUtils {
         connectGenerationLock.lock()
         defer { connectGenerationLock.unlock() }
         connectGeneration += 1
+        connectStarted = connectGeneration
         return connectGeneration
+    }
+
+    /// The current generation, if nothing asked for a stop since the last connect began.
+    private func unstoppedGeneration() -> Int? {
+        connectGenerationLock.lock()
+        defer { connectGenerationLock.unlock() }
+        return connectGeneration == connectStarted ? connectGeneration : nil
     }
 
     private func cancelPendingConnect() {
@@ -358,10 +371,46 @@ class VPNUtils {
             object: connection,
             queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            let current = Self.string(from: self.providerManager?.connection.status ?? .invalid)
-            self.status?(current)
-            os_log("[VPNUTILS] status: %@", current)
+            self?.statusChanged()
+        }
+    }
+
+    private func statusChanged() {
+        let connection = providerManager?.connection
+        let raw = connection?.status ?? .invalid
+        let current = Self.string(from: raw)
+        os_log("[VPNUTILS] status: %@", current)
+
+        let dropped = raw == .disconnected
+            && [.connecting, .connected, .reasserting, .disconnecting].contains(lastStatus)
+        lastStatus = raw
+        guard dropped, let generation = unstoppedGeneration(), let connection,
+              #available(iOS 16.0, *)
+        else {
+            status?(current)
+            return
+        }
+        reportDrop(of: connection, generation: generation, thenSend: current)
+    }
+
+    /// Sends why a tunnel nobody stopped went down, then its status; see `statusStream` in Dart.
+    @available(iOS 16.0, *)
+    private func reportDrop(of connection: NEVPNConnection, generation: Int, thenSend current: String) {
+        connection.fetchLastDisconnectError { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // A connect or stop since would take this failure as its own.
+                if let error, self.isCurrentConnect(generation) {
+                    os_log("[VPNUTILS] tunnel down: %@", error.localizedDescription)
+                    self.status?(FlutterError(
+                        code: "core_error", message: error.localizedDescription, details: nil
+                    ))
+                }
+                // Already sent if a newer status has moved it on.
+                if connection.status == .disconnected {
+                    self.status?(current)
+                }
+            }
         }
     }
 }
