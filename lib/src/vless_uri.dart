@@ -85,6 +85,17 @@ class VlessUri {
     }
   }
 
+  /// The same server dialled at [address]; TLS and the WebSocket still name the original host.
+  VlessUri withAddress(String address) => VlessUri(
+    id: id,
+    address: address,
+    port: port,
+    sni: sni,
+    wsHost: wsHost,
+    wsPath: wsPath,
+    label: label,
+  );
+
   final String id;
   final String address;
   final int port;

@@ -1,3 +1,14 @@
+## Unreleased
+
+* A server the system cannot resolve is looked up over DNS-over-HTTPS, at
+  Cloudflare and Google by address, and dialled at the address found; TLS and
+  the WebSocket still name the server. A network that blocks the server's
+  domain by DNS failed every connect with "Unable to resolve host" before any
+  tunnel existed. The fallback is asked only then: no answer within 3 seconds,
+  or only a sinkhole address (`0.0.0.0`, loopback), or only IPv6 where the
+  platform dials IPv4. A name the system resolves is left to the platform, as
+  before. A `disconnect()` during the lookup cancels the connect.
+
 ## 0.4.6
 
 * Windows: a PC with IPv6 switched off through `DisabledComponents` connects.

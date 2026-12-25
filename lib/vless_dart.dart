@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:vless_dart/src/server_lookup.dart';
 import 'package:vless_dart/src/vless_uri.dart';
 import 'package:vless_dart/src/xray_config.dart';
 import 'package:vless_dart/vpn_statistics.dart';
@@ -19,7 +20,13 @@ import 'package:vless_dart/vpn_status.dart';
 /// `openvpn_dart` method-for-method so the two engines are interchangeable
 /// behind a shared repository.
 class VlessDart {
-  VlessDart();
+  VlessDart({@visibleForTesting ServerLookup? serverLookup})
+    : _serverLookup = serverLookup ?? ServerLookup();
+
+  final ServerLookup _serverLookup;
+
+  /// Bumped by [disconnect], so a connect still looking up its server knows to stop.
+  int _disconnects = 0;
 
   static bool get _isApple =>
       defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
@@ -65,7 +72,8 @@ class VlessDart {
   ///
   /// [config] is the raw `vless://` URI from the API. It is parsed and turned
   /// into an Xray config here, so a malformed or unsupported URI fails before
-  /// anything reaches the platform.
+  /// anything reaches the platform. A server the system cannot resolve is
+  /// looked up over DNS-over-HTTPS; see [ServerLookup].
   ///
   /// [dnsAddress] names the resolver that answers inside the tunnel, so a
   /// caller offering content filtering can point it at a filtering resolver.
@@ -78,9 +86,16 @@ class VlessDart {
       throw StateError('VlessDart must be initialized before connecting');
     }
 
+    final uri = VlessUri.parse(config);
+    final disconnects = _disconnects;
+    final address = await _serverLookup.addressFor(uri.address);
+    // That disconnect found nothing to stop, so it has to win here.
+    if (_disconnects != disconnects) {
+      throw StateError('connect cancelled by a disconnect');
+    }
     final xray = jsonEncode(
       XrayConfig.build(
-        VlessUri.parse(config),
+        uri.withAddress(address),
         dnsServers: dnsAddress == null ? XrayConfig.defaultDnsServers : <String>[dnsAddress],
       ),
     );
@@ -97,6 +112,7 @@ class VlessDart {
   /// Awaitable so a failure surfaces to the caller; dropping the future turned
   /// one into an unhandled async error.
   Future<void> disconnect() async {
+    _disconnects++;
     try {
       await _channelControl.invokeMethod('disconnect');
     } on PlatformException catch (e) {
