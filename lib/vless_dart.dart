@@ -25,8 +25,9 @@ class VlessDart {
 
   final ServerLookup _serverLookup;
 
-  /// Bumped by [disconnect], so a connect still looking up its server knows to stop.
-  int _disconnects = 0;
+  /// Bumped by every connect, disconnect and removal, so a connect still
+  /// looking up its server knows a later call came first. Shared, like the tunnel.
+  static int _calls = 0;
 
   static bool get _isApple =>
       defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
@@ -87,11 +88,11 @@ class VlessDart {
     }
 
     final uri = VlessUri.parse(config);
-    final disconnects = _disconnects;
+    final call = ++_calls;
     final address = await _serverLookup.addressFor(uri.address);
-    // That disconnect found nothing to stop, so it has to win here.
-    if (_disconnects != disconnects) {
-      throw StateError('connect cancelled by a disconnect');
+    // That call found nothing of this connect's to stop or replace, so it has to win here.
+    if (_calls != call) {
+      throw StateError('connect cancelled by a later connect or disconnect');
     }
     final xray = jsonEncode(
       XrayConfig.build(
@@ -112,7 +113,7 @@ class VlessDart {
   /// Awaitable so a failure surfaces to the caller; dropping the future turned
   /// one into an unhandled async error.
   Future<void> disconnect() async {
-    _disconnects++;
+    _calls++;
     try {
       await _channelControl.invokeMethod('disconnect');
     } on PlatformException catch (e) {
@@ -171,6 +172,7 @@ class VlessDart {
 
   /// Remove the saved NetworkExtension tunnel configuration.
   Future<void> removeTunnelConfiguration() async {
+    _calls++;
     try {
       await _channelControl.invokeMethod('removeTunnelConfiguration');
     } on PlatformException catch (e) {

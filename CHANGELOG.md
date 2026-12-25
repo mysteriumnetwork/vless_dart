@@ -7,7 +7,8 @@
   tunnel existed. The fallback is asked only then: no answer within 3 seconds,
   or only a sinkhole address (`0.0.0.0`, loopback), or only IPv6 where the
   platform dials IPv4. A name the system resolves is left to the platform, as
-  before. A `disconnect()` during the lookup cancels the connect.
+  before. A `disconnect()`, `removeTunnelConfiguration()` or newer `connect()`
+  during the lookup cancels the connect.
 
 ## 0.4.6
 

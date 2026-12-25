@@ -94,6 +94,18 @@ void main() {
     expect(await lookup.addressFor(host).timeout(const Duration(seconds: 1)), exitIp);
   });
 
+  test('a sinkhole answer over HTTPS waits for the other resolver', () async {
+    final lookup = ServerLookup(
+      lookup: unresolved,
+      fetch: (url) async => url.host == '1.1.1.1'
+          ? answer([
+              {'type': 1, 'data': '0.0.0.0'},
+            ])
+          : found,
+    );
+    expect(await lookup.addressFor(host), exitIp);
+  });
+
   test('a CNAME chain yields its address record', () async {
     final lookup = ServerLookup(
       lookup: unresolved,

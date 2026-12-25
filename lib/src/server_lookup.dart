@@ -66,8 +66,10 @@ class ServerLookup {
       }
       for (final record in (reply['Answer'] as List).cast<Map<String, dynamic>>()) {
         final address = InternetAddress.tryParse('${record['data']}');
-        if (record['type'] == 1 && address?.type == InternetAddressType.IPv4) {
-          return address!.address;
+        if (record['type'] == 1 &&
+            address?.type == InternetAddressType.IPv4 &&
+            _dialable(address!)) {
+          return address.address;
         }
       }
       return null;

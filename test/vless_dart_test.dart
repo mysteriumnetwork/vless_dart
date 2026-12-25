@@ -86,16 +86,42 @@ void main() {
     expect((vnext as Map<String, dynamic>)['address'], '5.161.113.101');
   });
 
-  test('a disconnect while the server is looked up cancels the connect', () async {
-    final answered = Completer<List<InternetAddress>>();
-    final vless = await initialized(lookup: ServerLookup(lookup: (_) => answered.future));
+  group('while the server is looked up', () {
+    late Completer<List<InternetAddress>> answered;
+    late VlessDart vless;
+    late Future<void> connecting;
 
-    final connecting = vless.connect(testnetUri);
-    await vless.disconnect();
-    answered.complete([InternetAddress('5.161.113.101')]);
+    setUp(() async {
+      answered = Completer<List<InternetAddress>>();
+      vless = await initialized(lookup: ServerLookup(lookup: (_) => answered.future));
+      connecting = vless.connect(testnetUri);
+    });
 
-    await expectLater(connecting, throwsStateError);
-    expect(calls.where((MethodCall c) => c.method == 'connect'), isEmpty);
+    Future<void> expectCancelled({int connects = 0}) async {
+      answered.complete([InternetAddress('5.161.113.101')]);
+      await expectLater(connecting, throwsStateError);
+      expect(calls.where((MethodCall c) => c.method == 'connect'), hasLength(connects));
+    }
+
+    test('a disconnect cancels the connect', () async {
+      await vless.disconnect();
+      await expectCancelled();
+    });
+
+    test('a disconnect through another instance cancels it too', () async {
+      await (await initialized()).disconnect();
+      await expectCancelled();
+    });
+
+    test('removing the tunnel configuration cancels the connect', () async {
+      await vless.removeTunnelConfiguration();
+      await expectCancelled();
+    });
+
+    test('a newer connect replaces it', () async {
+      await (await initialized()).connect(testnetUri);
+      await expectCancelled(connects: 1);
+    });
   });
 
   test('connect carries the chosen resolver into the Xray config', () async {
