@@ -36,6 +36,11 @@ class VPNUtils {
     private var pendingDrop: Int?
     private var drops = 0
 
+    /// The generation the session began at, so a stopped one's late `disconnected` is no drop.
+    private var sessionGeneration = 0
+    /// The last error when the session came up; a drop that reads it again had none of its own.
+    private var errorWhenUp: String?
+
     /// Invalidates a connect that is still settling its preferences or waiting
     /// on a retry. Without it a stop issued inside that window is a no-op on a
     /// connection that has not started yet, and the tunnel comes up afterwards.
@@ -65,6 +70,12 @@ class VPNUtils {
         connectGenerationLock.lock()
         defer { connectGenerationLock.unlock() }
         connectGeneration += 1
+    }
+
+    private func currentGeneration() -> Int {
+        connectGenerationLock.lock()
+        defer { connectGenerationLock.unlock() }
+        return connectGeneration
     }
 
     private func isCurrentConnect(_ generation: Int) -> Bool {
@@ -384,7 +395,12 @@ class VPNUtils {
         }
         // A tunnel found running is the baseline, or its first drop would read as a repeat.
         DispatchQueue.main.async { [weak self] in
-            self?.lastStatus = connection.status
+            guard let self else { return }
+            self.lastStatus = connection.status
+            self.sessionGeneration = self.currentGeneration()
+            if connection.status == .connected, #available(iOS 16.0, *) {
+                self.recordErrorWhenUp(of: connection)
+            }
         }
     }
 
@@ -396,22 +412,33 @@ class VPNUtils {
 
         let dropped = raw == .disconnected
             && [.connecting, .connected, .reasserting, .disconnecting].contains(lastStatus)
+        if raw == .connecting, lastStatus != .connecting {
+            sessionGeneration = currentGeneration()
+            errorWhenUp = nil
+        }
+        if raw == .connected, lastStatus != .connected, let connection, #available(iOS 16.0, *) {
+            recordErrorWhenUp(of: connection)
+        }
         lastStatus = raw
-        if pendingDrop != nil {
+        if let held = pendingDrop {
             // A repeat waits for the reason; a newer status sends the held `disconnected` first.
             if raw == .disconnected { return }
-            pendingDrop = nil
-            status?(Self.string(from: .disconnected))
+            releaseDrop(held)
         }
-        guard dropped, let generation = unstoppedGeneration(), let connection,
-              #available(iOS 16.0, *)
+        guard dropped, let generation = unstoppedGeneration(), generation == sessionGeneration,
+              let connection, #available(iOS 16.0, *)
         else {
             status?(current)
             return
         }
         drops += 1
-        pendingDrop = drops
-        reportDrop(drops, of: connection, generation: generation)
+        let drop = drops
+        pendingDrop = drop
+        reportDrop(drop, of: connection, generation: generation)
+        // Sent anyway if the reason never comes, or Dart would show the tunnel up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.releaseDrop(drop)
+        }
     }
 
     /// Sends why a tunnel nobody stopped went down, then its `disconnected`.
@@ -420,17 +447,41 @@ class VPNUtils {
         connection.fetchLastDisconnectError { [weak self] error in
             DispatchQueue.main.async {
                 guard let self, self.pendingDrop == drop else { return }
-                self.pendingDrop = nil
-                // Not once it is back up, nor after a connect or stop that would own it.
+                // Not once back up, after a connect or stop that would own it, or from before.
                 if let error, connection.status == .disconnected,
-                   self.isCurrentConnect(generation) {
+                   self.isCurrentConnect(generation),
+                   Self.fingerprint(error) != self.errorWhenUp {
                     os_log("[VPNUTILS] tunnel down: %@", error.localizedDescription)
                     self.status?(FlutterError(
                         code: "core_error", message: error.localizedDescription, details: nil
                     ))
                 }
-                self.status?(Self.string(from: .disconnected))
+                self.releaseDrop(drop)
             }
         }
+    }
+
+    /// Sends the held `disconnected` of [drop], once.
+    private func releaseDrop(_ drop: Int) {
+        guard pendingDrop == drop else { return }
+        pendingDrop = nil
+        status?(Self.string(from: .disconnected))
+    }
+
+    /// The last error outlives the session, so a stop without one would read it as its reason.
+    @available(iOS 16.0, *)
+    private func recordErrorWhenUp(of connection: NEVPNConnection) {
+        let session = sessionGeneration
+        connection.fetchLastDisconnectError { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self, self.sessionGeneration == session else { return }
+                self.errorWhenUp = error.map(Self.fingerprint)
+            }
+        }
+    }
+
+    private static func fingerprint(_ error: Error) -> String {
+        let error = error as NSError
+        return "\(error.domain)|\(error.code)|\(error.localizedDescription)"
     }
 }

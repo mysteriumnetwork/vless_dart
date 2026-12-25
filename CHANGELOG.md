@@ -7,6 +7,8 @@
   more than "stopped before it came up". On Android it is the core's error, or
   that the core's process died; on Apple it is the error the extension stopped
   with, which reads as text once the extension is built with vless-core 1.4.4.
+  On Apple a session stopped without an error of its own, say from Settings,
+  sends no reason, since the system keeps the last error across sessions.
 
 ## 0.4.6
 
