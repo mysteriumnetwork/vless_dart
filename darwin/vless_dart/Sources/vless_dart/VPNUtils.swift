@@ -27,9 +27,14 @@ class VPNUtils {
     var localizedDescription: String?
     var status: FlutterEventSink?
     private var vpnStatusObserver: NSObjectProtocol?
+    private var observedConnection: NEVPNConnection?
 
     /// The last status seen, so a drop is told from a repeat. Main queue only, like the observer.
     private var lastStatus = NEVPNStatus.invalid
+
+    /// The drop whose reason is being read; its `disconnected` waits for it. Main queue only.
+    private var pendingDrop: Int?
+    private var drops = 0
 
     /// Invalidates a connect that is still settling its preferences or waiting
     /// on a retry. Without it a stop issued inside that window is a no-op on a
@@ -362,16 +367,24 @@ class VPNUtils {
     }
 
     func observeStatus() {
+        let connection = providerManager?.connection
+        guard connection !== observedConnection else { return }
         if let observer = vpnStatusObserver {
             NotificationCenter.default.removeObserver(observer)
+            vpnStatusObserver = nil
         }
-        guard let connection = providerManager?.connection else { return }
+        observedConnection = connection
+        guard let connection else { return }
         vpnStatusObserver = NotificationCenter.default.addObserver(
             forName: .NEVPNStatusDidChange,
             object: connection,
             queue: .main
         ) { [weak self] _ in
             self?.statusChanged()
+        }
+        // A tunnel found running is the baseline, or its first drop would read as a repeat.
+        DispatchQueue.main.async { [weak self] in
+            self?.lastStatus = connection.status
         }
     }
 
@@ -384,32 +397,39 @@ class VPNUtils {
         let dropped = raw == .disconnected
             && [.connecting, .connected, .reasserting, .disconnecting].contains(lastStatus)
         lastStatus = raw
+        if pendingDrop != nil {
+            // A repeat waits for the reason; a newer status sends the held `disconnected` first.
+            if raw == .disconnected { return }
+            pendingDrop = nil
+            status?(Self.string(from: .disconnected))
+        }
         guard dropped, let generation = unstoppedGeneration(), let connection,
               #available(iOS 16.0, *)
         else {
             status?(current)
             return
         }
-        reportDrop(of: connection, generation: generation, thenSend: current)
+        drops += 1
+        pendingDrop = drops
+        reportDrop(drops, of: connection, generation: generation)
     }
 
-    /// Sends why a tunnel nobody stopped went down, then its status; see `statusStream` in Dart.
+    /// Sends why a tunnel nobody stopped went down, then its `disconnected`.
     @available(iOS 16.0, *)
-    private func reportDrop(of connection: NEVPNConnection, generation: Int, thenSend current: String) {
+    private func reportDrop(_ drop: Int, of connection: NEVPNConnection, generation: Int) {
         connection.fetchLastDisconnectError { [weak self] error in
             DispatchQueue.main.async {
-                guard let self else { return }
-                // A connect or stop since would take this failure as its own.
-                if let error, self.isCurrentConnect(generation) {
+                guard let self, self.pendingDrop == drop else { return }
+                self.pendingDrop = nil
+                // Not once it is back up, nor after a connect or stop that would own it.
+                if let error, connection.status == .disconnected,
+                   self.isCurrentConnect(generation) {
                     os_log("[VPNUTILS] tunnel down: %@", error.localizedDescription)
                     self.status?(FlutterError(
                         code: "core_error", message: error.localizedDescription, details: nil
                     ))
                 }
-                // Already sent if a newer status has moved it on.
-                if connection.status == .disconnected {
-                    self.status?(current)
-                }
+                self.status?(Self.string(from: .disconnected))
             }
         }
     }
