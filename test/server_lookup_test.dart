@@ -57,6 +57,16 @@ void main() {
     }
   });
 
+  test('a sinkhole IPv4 answer counts as unresolved even beside a real IPv6 one', () async {
+    // The platform dials an IPv4 answer whenever there is one.
+    final lookup = ServerLookup(
+      lookup: (_) async => [InternetAddress('2a01:4ff:f0:1::1'), InternetAddress('0.0.0.0')],
+      fetch: (_) async => found,
+      ipv6Dialable: true,
+    );
+    expect(await lookup.addressFor(host), exitIp);
+  });
+
   test('an IPv6-only system answer is enough only where IPv6 can be dialled', () async {
     Future<List<InternetAddress>> v6Only(String _) async => [InternetAddress('2a01:4ff::1')];
 

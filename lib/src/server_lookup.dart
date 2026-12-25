@@ -38,7 +38,8 @@ class ServerLookup {
   /// [host], or an IPv4 address for it when only DNS-over-HTTPS has one.
   Future<String> addressFor(String host) async {
     try {
-      if ((await _lookup(host).timeout(timeout)).any(_dialable)) {
+      final dialed = _dialed(await _lookup(host).timeout(timeout));
+      if (dialed != null && _dialable(dialed)) {
         return host;
       }
     } on SocketException {
@@ -50,6 +51,11 @@ class ServerLookup {
     // Unresolved here too: the platform fails on the name with its own message.
     return await answers.firstWhere((answer) => answer != null, orElse: () => null) ?? host;
   }
+
+  /// The answer the platform dials: its first IPv4 one, else on Apple its first IPv6 one.
+  InternetAddress? _dialed(List<InternetAddress> answers) =>
+      answers.where((address) => address.type == InternetAddressType.IPv4).firstOrNull ??
+      (_ipv6Dialable ? answers.firstOrNull : null);
 
   /// False for the sinkhole answers a blocking resolver gives.
   bool _dialable(InternetAddress address) =>
