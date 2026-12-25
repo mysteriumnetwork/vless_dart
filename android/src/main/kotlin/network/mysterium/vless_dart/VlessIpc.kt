@@ -51,6 +51,7 @@ internal object VlessIpc {
     const val EXTRA_SERVER = "server"
 
     const val EXTRA_STATUS = "status"
+    const val EXTRA_FAILURE = "failure"
 
     fun command(context: Context, action: String): Intent =
         Intent(context, VlessVpnService::class.java).setAction(action)
@@ -60,10 +61,21 @@ internal object VlessIpc {
      * exported: the app trusts this for what it tells the user about their
      * protection, so no other app may read it or forge it.
      */
-    fun status(context: Context, status: ConnectionStatus): Intent =
+    fun status(context: Context, update: StatusUpdate): Intent =
         Intent(ACTION_STATUS)
             .setPackage(context.packageName)
-            .putExtra(EXTRA_STATUS, status.name)
+            .putExtra(EXTRA_STATUS, update.status.name)
+            .putExtra(EXTRA_FAILURE, update.failure)
+
+    /** What [status] sent, or null for an intent that carries none. */
+    fun updateOf(intent: Intent): StatusUpdate? {
+        val name = intent.getStringExtra(EXTRA_STATUS) ?: return null
+        return StatusUpdate(statusOf(name), intent.getStringExtra(EXTRA_FAILURE))
+    }
+
+    /** How a start failure is told to the plugin: the core's own words, or the type without any. */
+    fun failureOf(error: Throwable): String =
+        error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
 
     /** Lenient on purpose: an unknown name must not crash the plugin process. */
     fun statusOf(name: String?): ConnectionStatus =

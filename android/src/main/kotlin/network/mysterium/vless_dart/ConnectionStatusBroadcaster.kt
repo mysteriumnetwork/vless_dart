@@ -25,9 +25,13 @@ class ConnectionStatusBroadcaster : EventChannel.StreamHandler {
         sink = null
     }
 
-    fun send(status: ConnectionStatus) {
-        last = status
+    /** Sends the failure as `core_error`, then its status, in one post. */
+    fun send(update: StatusUpdate) {
+        last = update.status
         val target = sink ?: return
-        handler.post { target.success(status.name) }
+        handler.post {
+            update.failure?.let { target.error("core_error", it, null) }
+            target.success(update.status.name)
+        }
     }
 }

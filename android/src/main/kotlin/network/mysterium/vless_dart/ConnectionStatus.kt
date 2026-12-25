@@ -13,3 +13,6 @@ enum class ConnectionStatus {
     disconnected,
     unknown,
 }
+
+/** A status, and why the start or session that ended in it failed. */
+data class StatusUpdate(val status: ConnectionStatus, val failure: String? = null)
