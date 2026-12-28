@@ -1,3 +1,15 @@
+## Unreleased
+
+* Android, iOS 16+ and macOS: a start or session that ends without a
+  `disconnect()` says why. The reason arrives on the status stream as a
+  `core_error`, ahead of the `disconnected` it ends in, as on Windows already;
+  the others sent only `disconnected`, which a caller could report as nothing
+  more than "stopped before it came up". On Android it is the core's error, or
+  that the core's process died; on Apple it is the error the extension stopped
+  with, which reads as text once the extension is built with vless-core 1.4.4.
+  On Apple a session stopped without an error of its own, say from Settings,
+  sends no reason, since the system keeps the last error across sessions.
+
 ## 0.4.6
 
 * Windows: a PC with IPv6 switched off through `DisabledComponents` connects.
