@@ -99,9 +99,9 @@ object VlessBackend {
      * The plugin lives in another process, so a status nothing broadcasts is
      * a status it never sees. Every transition goes through here.
      */
-    private fun setStatus(next: ConnectionStatus) = synchronized(publishLock) {
+    private fun setStatus(next: ConnectionStatus, failure: String? = null) = synchronized(publishLock) {
         _statusFlow.value = next
-        broadcast(next)
+        broadcast(StatusUpdate(next, failure))
     }
 
     /**
@@ -114,13 +114,13 @@ object VlessBackend {
     fun announce() = synchronized(publishLock) {
         val current = _statusFlow.value
         if (current != ConnectionStatus.disconnected) {
-            broadcast(current)
+            broadcast(StatusUpdate(current))
         }
     }
 
-    private fun broadcast(status: ConnectionStatus) {
+    private fun broadcast(update: StatusUpdate) {
         val context = appContext ?: return
-        context.sendBroadcast(VlessIpc.status(context, status))
+        context.sendBroadcast(VlessIpc.status(context, update))
     }
 
     /**
@@ -235,7 +235,8 @@ object VlessBackend {
                 // Only reachable before the descriptor was handed to Go.
                 runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
             }
-            setStatus(ConnectionStatus.disconnected)
+            // Logged here only; the plugin learns the reason from this broadcast.
+            setStatus(ConnectionStatus.disconnected, VlessIpc.failureOf(e))
             return false
         }
     }

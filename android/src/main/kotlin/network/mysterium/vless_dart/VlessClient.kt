@@ -55,11 +55,11 @@ object VlessClient {
     private val scope = CoroutineScope(SupervisorJob() + lifecycle)
     private val main = Handler(Looper.getMainLooper())
 
-    private val _statusFlow = MutableStateFlow(ConnectionStatus.disconnected)
-    val statusFlow: StateFlow<ConnectionStatus> = _statusFlow.asStateFlow()
+    private val _statusFlow = MutableStateFlow(StatusUpdate(ConnectionStatus.disconnected))
+    val statusFlow: StateFlow<StatusUpdate> = _statusFlow.asStateFlow()
 
     val status: ConnectionStatus
-        get() = _statusFlow.value
+        get() = _statusFlow.value.status
 
     /** Counted so a connect still resolving can tell a teardown overtook it. */
     private val teardowns = AtomicInteger()
@@ -81,10 +81,9 @@ object VlessClient {
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val name = intent?.getStringExtra(VlessIpc.EXTRA_STATUS) ?: return
-            val next = VlessIpc.statusOf(name)
-            _statusFlow.value = next
-            if (next != ConnectionStatus.disconnected) {
+            val update = intent?.let(VlessIpc::updateOf) ?: return
+            _statusFlow.value = update
+            if (update.status != ConnectionStatus.disconnected) {
                 ensureLinked()
             }
         }
@@ -206,7 +205,7 @@ object VlessClient {
             return
         }
         Log.w(TAG, "tunnel lost: $reason")
-        _statusFlow.value = ConnectionStatus.disconnected
+        _statusFlow.value = StatusUpdate(ConnectionStatus.disconnected, reason)
     }
 
     /**
@@ -241,7 +240,7 @@ object VlessClient {
         // the caller was told it would not.
         check(teardowns.get() == teardownsBefore) { "connect cancelled by a disconnect" }
 
-        _statusFlow.value = ConnectionStatus.connecting
+        _statusFlow.value = StatusUpdate(ConnectionStatus.connecting)
 
         val intent = VlessIpc.command(context, VlessIpc.ACTION_CONNECT).apply {
             // The prepared config crosses a process boundary now, so it rides
@@ -261,7 +260,7 @@ object VlessClient {
         } catch (e: Exception) {
             // The service never starts, so no teardown will ever run: without
             // this the status is stranded at `connecting` for good.
-            _statusFlow.value = ConnectionStatus.disconnected
+            _statusFlow.value = StatusUpdate(ConnectionStatus.disconnected)
             throw e
         }
     }

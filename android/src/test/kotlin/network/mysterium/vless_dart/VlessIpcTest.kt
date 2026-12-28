@@ -33,6 +33,20 @@ class VlessIpcTest {
         assertEquals(ConnectionStatus.unknown, VlessIpc.statusOf("Connected"))
     }
 
+    /** A start failure crosses as text, and the core's errors carry theirs in the message. */
+    @Test
+    fun `a failure crosses as its message`() {
+        val probe = RuntimeException("resolve cloudflare.com through the tunnel: record not found")
+        assertEquals(probe.message, VlessIpc.failureOf(probe))
+    }
+
+    /** Without a message the type still says what went wrong. */
+    @Test
+    fun `a failure without a message crosses as its type`() {
+        assertEquals("IllegalStateException", VlessIpc.failureOf(IllegalStateException()))
+        assertEquals("IllegalStateException", VlessIpc.failureOf(IllegalStateException(" ")))
+    }
+
     /**
      * This decides whether VlessBackend, and with it the core's Go runtime,
      * may load. Too loose and the guard passes in the app's own process, which
