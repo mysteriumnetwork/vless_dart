@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vless_dart/src/exceptions.dart';
+import 'package:vless_dart/src/server_lookup.dart';
 import 'package:vless_dart/src/xray_config.dart';
 import 'package:vless_dart/vless_dart.dart';
 import 'package:vless_dart/vpn_status.dart';
@@ -18,8 +21,11 @@ void main() {
   const channel = MethodChannel('id.mysteriumvpn.vless_dart/vpncontrol');
   final calls = <MethodCall>[];
 
-  Future<VlessDart> initialized() async {
-    final vless = VlessDart();
+  Future<VlessDart> initialized({ServerLookup? lookup}) async {
+    // Resolved by the system unless a test says otherwise, so nothing goes to the network.
+    final vless = VlessDart(
+      serverLookup: lookup ?? ServerLookup(lookup: (_) async => [InternetAddress('5.161.113.101')]),
+    );
     await vless.initialize(
       providerBundleIdentifier: 'com.example.ext',
       localizedDescription: 'Example',
@@ -60,6 +66,62 @@ void main() {
     final config = jsonDecode(raw) as Map<String, dynamic>;
     expect(config['outbounds'], isNotNull);
     expect(config['inbounds'], isNotNull);
+  });
+
+  test('connect dials the address found over HTTPS', () async {
+    final vless = await initialized(
+      lookup: ServerLookup(
+        lookup: (_) => throw const SocketException('Failed host lookup'),
+        fetch: (_) async => '{"Status":0,"Answer":[{"type":1,"data":"5.161.113.101"}]}',
+      ),
+    );
+    await vless.connect(testnetUri);
+
+    final connect = calls.firstWhere((MethodCall c) => c.method == 'connect');
+    final raw = (connect.arguments as Map<dynamic, dynamic>)['config'] as String;
+    final proxy = ((jsonDecode(raw) as Map<String, dynamic>)['outbounds'] as List<dynamic>)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((o) => o['tag'] == 'proxy');
+    final vnext = ((proxy['settings'] as Map<String, dynamic>)['vnext'] as List<dynamic>).first;
+    expect((vnext as Map<String, dynamic>)['address'], '5.161.113.101');
+  });
+
+  group('while the server is looked up', () {
+    late Completer<List<InternetAddress>> answered;
+    late VlessDart vless;
+    late Future<void> connecting;
+
+    setUp(() async {
+      answered = Completer<List<InternetAddress>>();
+      vless = await initialized(lookup: ServerLookup(lookup: (_) => answered.future));
+      connecting = vless.connect(testnetUri);
+    });
+
+    Future<void> expectCancelled({int connects = 0}) async {
+      answered.complete([InternetAddress('5.161.113.101')]);
+      await expectLater(connecting, throwsStateError);
+      expect(calls.where((MethodCall c) => c.method == 'connect'), hasLength(connects));
+    }
+
+    test('a disconnect cancels the connect', () async {
+      await vless.disconnect();
+      await expectCancelled();
+    });
+
+    test('a disconnect through another instance cancels it too', () async {
+      await (await initialized()).disconnect();
+      await expectCancelled();
+    });
+
+    test('removing the tunnel configuration cancels the connect', () async {
+      await vless.removeTunnelConfiguration();
+      await expectCancelled();
+    });
+
+    test('a newer connect replaces it', () async {
+      await (await initialized()).connect(testnetUri);
+      await expectCancelled(connects: 1);
+    });
   });
 
   test('connect carries the chosen resolver into the Xray config', () async {

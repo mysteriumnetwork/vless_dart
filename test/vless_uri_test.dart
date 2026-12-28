@@ -8,6 +8,17 @@ const testnetUri =
     '&security=tls&sni=supervpn-testnet-01.mysterium.network&type=ws#Mysterium%20VLESS';
 
 void main() {
+  test('withAddress changes where it dials, not the name TLS and the WebSocket send', () {
+    final uri = VlessUri.parse(testnetUri).withAddress('5.161.113.101');
+    expect(uri.address, '5.161.113.101');
+    expect(uri.id, 'f7422437-7044-4599-8165-5f7ae7311fc4');
+    expect(uri.port, 443);
+    expect(uri.sni, 'supervpn-testnet-01.mysterium.network');
+    expect(uri.wsHost, 'supervpn-testnet-01.mysterium.network');
+    expect(uri.wsPath, '/vless');
+    expect(uri.label, 'Mysterium VLESS');
+  });
+
   group('parse', () {
     test('reads every field from the testnet URI', () {
       final uri = VlessUri.parse(testnetUri);
