@@ -1,4 +1,4 @@
-## Unreleased
+## 0.4.7
 
 * Android, iOS 16+ and macOS: a start or session that ends without a
   `disconnect()` says why. The reason arrives on the status stream as a
