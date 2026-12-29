@@ -9,6 +9,9 @@
   `\*` behind it. It takes Windows 11 24H2 or Windows Server 2025; on an older
   one such a connect fails and says why. The other platforms throw at
   `includedApps`.
+* Windows: names are found again right after a core that crashed. Now and then
+  Windows missed that the plugin had cleared the core's DNS policy, and lookups
+  kept failing. It is now told.
 
 ## 0.4.7
 

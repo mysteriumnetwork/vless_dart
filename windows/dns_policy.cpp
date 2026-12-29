@@ -1,6 +1,7 @@
 #include "dns_policy.h"
 
 #include <windows.h>
+#include <winsvc.h>
 
 #include <string>
 
@@ -39,6 +40,26 @@ void FlushResolverCache() {
   FreeLibrary(dnsapi);
 }
 
+// Windows watches the tables itself, but while names are being looked up it
+// misses a change now and then, and a rule that is gone stays in force. So it
+// is told, as the core does.
+void TellDnsClient() {
+  const SC_HANDLE manager =
+      OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (manager == nullptr) {
+    return;
+  }
+  // All that Windows grants an administrator for this one.
+  const SC_HANDLE service =
+      OpenServiceW(manager, L"Dnscache", SERVICE_PAUSE_CONTINUE);
+  if (service != nullptr) {
+    SERVICE_STATUS status;
+    ControlService(service, SERVICE_CONTROL_PARAMCHANGE, &status);
+    CloseServiceHandle(service);
+  }
+  CloseServiceHandle(manager);
+}
+
 }  // namespace
 
 const wchar_t kCoreDnsRule[] = L"MysteriumVlessDns";
@@ -54,6 +75,7 @@ bool RemoveDnsRule(const wchar_t* rule_name) {
     }
   }
   if (removed) {
+    TellDnsClient();
     FlushResolverCache();
   }
   return removed;
