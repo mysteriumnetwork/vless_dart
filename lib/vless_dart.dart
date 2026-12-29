@@ -87,9 +87,10 @@ class VlessDart {
   /// Windows it is the full path of a program or, with a `*` at the end, the
   /// beginning of several, such as `C:\Program Files\App\*`. That takes
   /// Windows 11 24H2 or Windows Server 2025; on an older one a connect with
-  /// either fails, and the status stream says so. iOS and macOS ignore
-  /// [excludedApps]. All but Windows throw at [includedApps] instead of
-  /// tunnelling everything.
+  /// either fails, and the status stream says so. [includedApps] must not
+  /// cover `vless_core.exe`, which is in the folder of the app itself. iOS and
+  /// macOS ignore [excludedApps]. All but Windows throw at [includedApps]
+  /// instead of tunnelling everything.
   ///
   /// Resolves once the tunnel has been *requested to start*, not once it is
   /// connected. Progress and failures arrive via [statusStream].

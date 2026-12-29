@@ -220,6 +220,9 @@ end takes every program whose path begins like that, as in
   with either list fails, and the reason is on the status stream.
 * The lists are fixed when the tunnel comes up; a changed one takes a reconnect.
 * A program that is not there is no reason to fail: it counts once it is.
+* `includedApps` must not cover `vless_core.exe`, which is in the folder of your
+  app: its connection to the server would go into its own tunnel. To include your
+  app itself, name its one file.
 * Names are looked up through the tunnel for all programs, as one service of
   Windows does that for everybody.
 
