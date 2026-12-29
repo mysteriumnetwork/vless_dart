@@ -49,6 +49,7 @@ internal object VlessIpc {
     const val EXTRA_USERNAME = "username"
     const val EXTRA_PASSWORD = "password"
     const val EXTRA_SERVER = "server"
+    const val EXTRA_EXCLUDED_APPS = "excludedApps"
 
     const val EXTRA_STATUS = "status"
     const val EXTRA_FAILURE = "failure"

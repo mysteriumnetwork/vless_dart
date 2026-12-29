@@ -37,10 +37,38 @@ class StartLedgerTest {
         ledger.retire()
         ledger.begin(2)
         ledger.inForeground = true
-        ledger.sessionAccepted = true
+        ledger.accept(emptySet())
 
         assertFalse(ledger.begin(3))
         assertTrue(ledger.sessionAccepted)
+    }
+
+    /**
+     * A connect can reach a live session when the plugin's view of it is stale.
+     * Kept with another list, the tunnel would leave out other apps than the
+     * caller believes.
+     */
+    @Test
+    fun `a connect keeps a live session only with the same excluded apps`() {
+        val ledger = StartLedger()
+        ledger.begin(1)
+
+        assertEquals(Accept.bringUp, ledger.accept(setOf("com.a", "com.b")))
+        assertEquals(Accept.keep, ledger.accept(setOf("com.b", "com.a")))
+        assertEquals(Accept.end, ledger.accept(setOf("com.a")))
+        assertEquals(Accept.end, ledger.accept(emptySet()))
+    }
+
+    @Test
+    fun `a connect after retire may leave out other apps`() {
+        val ledger = StartLedger()
+        ledger.begin(1)
+        ledger.accept(setOf("com.a"))
+        ledger.retire()
+        ledger.begin(2)
+
+        assertEquals(Accept.bringUp, ledger.accept(setOf("com.b")))
+        assertEquals(Accept.keep, ledger.accept(setOf("com.b")))
     }
 
     /** A start Android queued after this id keeps the service alive to run. */
@@ -60,6 +88,6 @@ class StartLedgerTest {
     private fun live() = StartLedger().apply {
         begin(1)
         inForeground = true
-        sessionAccepted = true
+        accept(emptySet())
     }
 }

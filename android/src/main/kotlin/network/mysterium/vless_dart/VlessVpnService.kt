@@ -94,21 +94,32 @@ class VlessVpnService : VpnService() {
             return START_NOT_STICKY
         }
 
-        if (starts.sessionAccepted) {
-            // The plugin only connects when it believes nothing is up, so
-            // this is one whose view of us is stale. Bringing it up would
-            // fail against the running core, and the cleanup for that failure
-            // would take the live tunnel down with it. Correct the view
-            // instead, and keep the tunnel.
-            Log.w(TAG, "connect while a session is live, ignoring")
-            VlessBackend.announce()
-            return START_STICKY
+        val excludedApps =
+            intent?.getStringArrayListExtra(VlessIpc.EXTRA_EXCLUDED_APPS).orEmpty().toSet()
+        when (starts.accept(excludedApps)) {
+            Accept.bringUp -> Unit
+            Accept.keep -> {
+                // The plugin only connects when it believes nothing is up, so
+                // this is one whose view of us is stale. Bringing it up would
+                // fail against the running core, and the cleanup for that failure
+                // would take the live tunnel down with it. Correct the view
+                // instead, and keep the tunnel.
+                Log.w(TAG, "connect while a session is live, ignoring")
+                VlessBackend.announce()
+                return START_STICKY
+            }
+            Accept.end -> {
+                // Kept, the tunnel would carry or leave out other apps than
+                // its caller now believes. This connect fails instead.
+                Log.w(TAG, "connect with other excluded apps while a session is live, ending it")
+                VlessBackend.disconnect("a session with other excluded apps was still up")
+                return START_NOT_STICKY
+            }
         }
-        starts.sessionAccepted = true
 
         // Asynchronous on purpose: this callback runs on the main thread
         // and the bring-up blocks for seconds.
-        VlessBackend.startTunnelAsync(this, prepared) { started ->
+        VlessBackend.startTunnelAsync(this, prepared, excludedApps) { started ->
             if (started) {
                 startNotificationLoop()
             } else {

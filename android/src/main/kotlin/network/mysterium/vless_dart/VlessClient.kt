@@ -215,7 +215,11 @@ object VlessClient {
      * route into it. [XrayConfigPreparer] is pure JSON and sockets, so none of
      * this reaches the core.
      */
-    suspend fun connect(context: Context, rawConfig: String) = withContext(lifecycle) {
+    suspend fun connect(
+        context: Context,
+        rawConfig: String,
+        excludedApps: List<String>,
+    ) = withContext(lifecycle) {
         val teardownsBefore = teardowns.get()
         check(VpnService.prepare(context) == null) { "VPN permission has not been granted" }
         // One session at a time. Checked against the last broadcast, which
@@ -250,6 +254,7 @@ object VlessClient {
             putExtra(VlessIpc.EXTRA_USERNAME, prepared.username)
             putExtra(VlessIpc.EXTRA_PASSWORD, prepared.password)
             putExtra(VlessIpc.EXTRA_SERVER, prepared.serverAddress)
+            putStringArrayListExtra(VlessIpc.EXTRA_EXCLUDED_APPS, ArrayList(excludedApps))
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
