@@ -1,3 +1,10 @@
+## Unreleased
+
+* Android: `connect` takes `excludedApps`, the packages whose traffic stays
+  outside the tunnel. One that is not installed is skipped rather than failing
+  the connect. The list is fixed when the tunnel comes up, so a changed one
+  takes a reconnect. The other platforms ignore it.
+
 ## 0.4.7
 
 * Android, iOS 16+ and macOS: a start or session that ends without a

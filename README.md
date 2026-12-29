@@ -15,13 +15,14 @@ a tunnel adapter".
 | | iOS | macOS | Android | Windows |
 | --- | --- | --- | --- | --- |
 | **Minimum version** | 15.0 | 13.0 | API 26 | 10, amd64 |
-| **Engine runs in** | packet tunnel extension | packet tunnel extension | the app process | a child process |
+| **Engine runs in** | packet tunnel extension | packet tunnel extension | its own process, `:vless` | a child process |
 | Connect / disconnect | ✅ | ✅ | ✅ | ✅ |
 | Status stream | ✅ | ✅ | ✅ | ✅ |
 | Tunnel statistics | ✅ | ✅ | ✅ | ✅ |
 | Readiness probe before `connected` | ✅ | ✅ | ✅ | ✅ |
 | `setupTunnel` prompts | VPN profile | VPN profile | VPN consent | nothing to prompt |
 | `checkTunnelConfiguration` | profile exists | profile exists | consent granted | core running |
+| Leaves chosen apps out of the tunnel | no | no | ✅ | no |
 | Needs elevation | no | no | no | ✅ administrator |
 
 Linux is not supported.
@@ -66,6 +67,15 @@ unsupported config fails before anything reaches the platform.
 
 > Credentials rotate per connection. Always connect with the URI from the latest
 > API response — never cache or replay one.
+
+On Android, `excludedApps` keeps the traffic of the named packages outside the
+tunnel; the other platforms ignore it:
+
+```dart
+await vpn.connect(vlessUri, excludedApps: ['com.example.bank']);
+```
+
+See [Android](#android) for what that covers.
 
 ## How it works
 
@@ -133,13 +143,21 @@ app traffic
   → loopback SOCKS5 → Xray ──VLESS/WS/TLS──▶ server
 ```
 
-No extension target and no helper process: the Go core is an AAR in the app
-process, behind a foreground `VpnService`. Xray's own sockets are handed to
+No extension target: the Go core is an AAR in the service's own process,
+`:vless`, behind a foreground `VpnService`. Xray's own sockets are handed to
 `VpnService.protect` through its dialer controller, which is what keeps the
 transport out of the tunnel it is carrying — one unprotected socket would loop.
 
 There is no persistent profile. Consent is granted to the app and revoked from
 system settings, so `removeTunnelConfiguration` only disconnects.
+
+`excludedApps` go to `VpnService.Builder.addDisallowedApplication`:
+
+* Android fixes the list when the tunnel comes up, so a changed one takes a
+  reconnect.
+* It works by user ID, not by package: an app that shares its user ID with a
+  listed one leaves the tunnel with it.
+* A package that is not installed is skipped; it does not fail the connect.
 
 The service declines Always-on VPN: a start from the system carries no config,
 so there is nothing to bring up. Android applies that to the whole app,

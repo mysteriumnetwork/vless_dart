@@ -168,6 +168,25 @@ void main() {
     expect((config['dns']! as Map<String, dynamic>)['servers'], XrayConfig.defaultDnsServers);
   });
 
+  test('connect hands over the apps to leave out of the tunnel', () async {
+    final vless = await initialized();
+    await vless.connect(testnetUri, excludedApps: const <String>['com.a', 'com.b']);
+
+    final connect = calls.firstWhere((MethodCall c) => c.method == 'connect');
+    expect((connect.arguments as Map<dynamic, dynamic>)['excludedApps'], <String>[
+      'com.a',
+      'com.b',
+    ]);
+  });
+
+  test('connect leaves no app out unless asked to', () async {
+    final vless = await initialized();
+    await vless.connect(testnetUri);
+
+    final connect = calls.firstWhere((MethodCall c) => c.method == 'connect');
+    expect((connect.arguments as Map<dynamic, dynamic>)['excludedApps'], isEmpty);
+  });
+
   test('connect before initialize throws', () async {
     expect(() => VlessDart().connect(testnetUri), throwsStateError);
   });

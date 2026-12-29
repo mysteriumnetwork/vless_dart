@@ -3,6 +3,7 @@ package network.mysterium.vless_dart
 import XRay.Protector
 import XRay.XRay
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -154,6 +155,7 @@ object VlessBackend {
     fun startTunnelAsync(
         host: VlessVpnService,
         prepared: XrayConfigPreparer.Prepared,
+        excludedApps: Set<String>,
         onResult: (Boolean) -> Unit,
     ) {
         // Set here, by the side that accepted the session. Until this the
@@ -161,7 +163,7 @@ object VlessBackend {
         // bring-up would find `disconnected` and skip `disconnecting`.
         setStatus(ConnectionStatus.connecting)
         scope.launch {
-            val started = startTunnel(host, prepared)
+            val started = startTunnel(host, prepared, excludedApps)
             withContext(Dispatchers.Main) { onResult(started) }
         }
     }
@@ -173,6 +175,7 @@ object VlessBackend {
     private fun startTunnel(
         host: VlessVpnService,
         prepared: XrayConfigPreparer.Prepared,
+        excludedApps: Set<String>,
     ): Boolean {
         var fd = -1
         try {
@@ -189,6 +192,14 @@ object VlessBackend {
                 .addAddress("fd00:2::1", 64)
                 .addRoute("::", 0)
                 .addDnsServer(TUN_DNS)
+            for (app in excludedApps) {
+                try {
+                    builder.addDisallowedApplication(app)
+                } catch (e: PackageManager.NameNotFoundException) {
+                    // Uninstalled since the list was made: no reason to fail the connect.
+                    Log.w(TAG, "an app to leave out is not installed")
+                }
+            }
 
             val descriptor = builder.establish()
                 ?: throw IllegalStateException("VpnService.establish returned null")
@@ -241,9 +252,13 @@ object VlessBackend {
         }
     }
 
-    /** Tears the tunnel down. Safe to call when nothing is running. */
-    fun disconnect() {
-        scope.launch { stopNow() }
+    /**
+     * Tears the tunnel down. Safe to call when nothing is running.
+     *
+     * [failure] is why, for an end the plugin did not ask for.
+     */
+    fun disconnect(failure: String? = null) {
+        scope.launch { stopNow(failure) }
     }
 
     /**
@@ -251,7 +266,7 @@ object VlessBackend {
      * stopping Xray first would strand in-flight packets against a proxy that
      * is already gone.
      */
-    private suspend fun stopNow() {
+    private suspend fun stopNow(failure: String? = null) {
         if (_statusFlow.value != ConnectionStatus.disconnected) {
             setStatus(ConnectionStatus.disconnecting)
         }
@@ -268,7 +283,7 @@ object VlessBackend {
                 runCatching { host.shutdown() }.onFailure { Log.w(TAG, "shutdown", it) }
             }
         }
-        setStatus(ConnectionStatus.disconnected)
+        setStatus(ConnectionStatus.disconnected, failure)
     }
 
     /**

@@ -80,9 +80,16 @@ class VlessDart {
   /// caller offering content filtering can point it at a filtering resolver.
   /// Omitted or empty keeps [XrayConfig.defaultDnsServers].
   ///
+  /// [excludedApps] are the packages whose traffic stays outside the tunnel.
+  /// Android only; the other platforms ignore them.
+  ///
   /// Resolves once the tunnel has been *requested to start*, not once it is
   /// connected. Progress and failures arrive via [statusStream].
-  Future<void> connect(String config, {String? dnsAddress}) async {
+  Future<void> connect(
+    String config, {
+    String? dnsAddress,
+    List<String> excludedApps = const <String>[],
+  }) async {
     if (!initialized) {
       throw StateError('VlessDart must be initialized before connecting');
     }
@@ -102,7 +109,10 @@ class VlessDart {
     );
 
     try {
-      await _channelControl.invokeMethod('connect', <String, dynamic>{'config': xray});
+      await _channelControl.invokeMethod('connect', <String, dynamic>{
+        'config': xray,
+        'excludedApps': excludedApps,
+      });
     } on PlatformException catch (e) {
       throw ArgumentError('Failed to connect VPN: ${e.message}');
     }

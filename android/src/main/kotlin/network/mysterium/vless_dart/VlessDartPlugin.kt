@@ -109,9 +109,10 @@ class VlessDartPlugin :
             result.error("err_permission", "VPN permission has not been granted", null)
             return
         }
+        val excludedApps = call.argument<List<String>>("excludedApps").orEmpty()
         scope.launch {
             try {
-                VlessClient.connect(context, config)
+                VlessClient.connect(context, config, excludedApps)
                 result.success(null)
             } catch (e: Exception) {
                 Log.e(TAG, "connect failed", e)

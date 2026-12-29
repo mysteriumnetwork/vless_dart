@@ -59,6 +59,32 @@ void main() {
     expect(backend, contains('check(VlessIpc.inCoreProcess())'));
   });
 
+  test('the service reads every extra a connect sends', () {
+    Set<String> extras(String file) => {
+      for (final match in RegExp(r'VlessIpc\.(EXTRA_\w+)').allMatches(kotlin()[file]!)) match[1]!,
+    };
+
+    expect(extras('VlessClient.kt'), contains('EXTRA_EXCLUDED_APPS'));
+    expect(extras('VlessVpnService.kt'), extras('VlessClient.kt'));
+  });
+
+  test('the plugin reads every argument connect sends, by its name', () {
+    final names = RegExp(r'call\.argument<[^(]*>\("(\w+)"\)')
+        .allMatches(kotlin()['VlessDartPlugin.kt']!)
+        .map((match) => match[1]);
+
+    // What Dart sends is pinned in vless_dart_test.dart.
+    expect(names, unorderedEquals(['config', 'excludedApps']));
+  });
+
+  test('the backend leaves the excluded apps out before the tunnel comes up', () {
+    final backend = kotlin()['VlessBackend.kt']!;
+    final excluded = backend.indexOf('builder.addDisallowedApplication(');
+
+    expect(excluded, isNonNegative);
+    expect(excluded, lessThan(backend.indexOf('builder.establish()')));
+  });
+
   test('the service runs in the process the guard expects', () {
     final manifest = File('android/src/main/AndroidManifest.xml').readAsStringSync();
     final suffix = RegExp(r'CORE_PROCESS_SUFFIX\s*=\s*"([^"]+)"')
