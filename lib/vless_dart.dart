@@ -80,8 +80,17 @@ class VlessDart {
   /// caller offering content filtering can point it at a filtering resolver.
   /// Omitted or empty keeps [XrayConfig.defaultDnsServers].
   ///
-  /// [excludedApps] are the packages whose traffic stays outside the tunnel.
-  /// Android only; the other platforms ignore them.
+  /// [excludedApps] keep their traffic outside the tunnel. [includedApps] are
+  /// the only ones with theirs in it. At most one of the two can be given.
+  ///
+  /// On Android an app is a package name, and only [excludedApps] work. On
+  /// Windows it is the full path of a program or, with a `*` at the end, the
+  /// beginning of several, such as `C:\Program Files\App\*`. That takes
+  /// Windows 11 24H2 or Windows Server 2025; on an older one a connect with
+  /// either fails, and the status stream says so. [includedApps] must not
+  /// cover `vless_core.exe`, which is in the folder of the app itself. iOS and
+  /// macOS ignore [excludedApps]. All but Windows throw at [includedApps]
+  /// instead of tunnelling everything.
   ///
   /// Resolves once the tunnel has been *requested to start*, not once it is
   /// connected. Progress and failures arrive via [statusStream].
@@ -89,11 +98,23 @@ class VlessDart {
     String config, {
     String? dnsAddress,
     List<String> excludedApps = const <String>[],
+    List<String> includedApps = const <String>[],
   }) async {
     if (!initialized) {
       throw StateError('VlessDart must be initialized before connecting');
     }
+    if (excludedApps.isNotEmpty && includedApps.isNotEmpty) {
+      throw ArgumentError('Apps are either excluded or included');
+    }
+    if (includedApps.isNotEmpty && defaultTargetPlatform != TargetPlatform.windows) {
+      throw UnsupportedError('Only Windows has a tunnel for chosen apps alone');
+    }
 
+    // Built now: the caller may change its lists while the server is looked up.
+    final apps = <String, dynamic>{
+      'excludedApps': List<String>.of(excludedApps),
+      'includedApps': List<String>.of(includedApps),
+    };
     final uri = VlessUri.parse(config);
     final call = ++_calls;
     final address = await _serverLookup.addressFor(uri.address);
@@ -109,10 +130,7 @@ class VlessDart {
     );
 
     try {
-      await _channelControl.invokeMethod('connect', <String, dynamic>{
-        'config': xray,
-        'excludedApps': excludedApps,
-      });
+      await _channelControl.invokeMethod('connect', <String, dynamic>{'config': xray, ...apps});
     } on PlatformException catch (e) {
       throw ArgumentError('Failed to connect VPN: ${e.message}');
     }

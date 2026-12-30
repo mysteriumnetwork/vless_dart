@@ -141,3 +141,18 @@ jobs:
           if (-not $runner) { throw "vless_dart_test.exe was not built" }
           & $runner.FullName
           if ($LASTEXITCODE -ne 0) { throw "plugin tests failed" }
+
+      # A core that knows the command asks for the config that is missing. An
+      # older one would refuse every connect with a list of apps.
+      - name: The pinned core can split the tunnel
+        working-directory: example
+        shell: pwsh
+        run: |
+          $core = Get-ChildItem -Path build\windows\x64 -Recurse `
+            -Filter vless_core.exe | Select-Object -First 1
+          if (-not $core) { throw "vless_core.exe was not bundled" }
+          $answer = "cmd=start-split" | & $core.FullName
+          $answer
+          if (-not ($answer -match "message=no%20config")) {
+            throw "the pinned core does not know start-split"
+          }

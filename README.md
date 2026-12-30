@@ -22,7 +22,8 @@ a tunnel adapter".
 | Readiness probe before `connected` | ✅ | ✅ | ✅ | ✅ |
 | `setupTunnel` prompts | VPN profile | VPN profile | VPN consent | nothing to prompt |
 | `checkTunnelConfiguration` | profile exists | profile exists | consent granted | core running |
-| Leaves chosen apps out of the tunnel | no | no | ✅ | no |
+| Leaves chosen apps out of the tunnel | no | no | ✅ | ✅ from Windows 11 24H2 |
+| Tunnels chosen apps only | no | no | no | ✅ from Windows 11 24H2 |
 | Needs elevation | no | no | no | ✅ administrator |
 
 Linux is not supported.
@@ -68,14 +69,17 @@ unsupported config fails before anything reaches the platform.
 > Credentials rotate per connection. Always connect with the URI from the latest
 > API response — never cache or replay one.
 
-On Android, `excludedApps` keeps the traffic of the named packages outside the
-tunnel; the other platforms ignore it:
+`excludedApps` keeps the traffic of the named apps outside the tunnel, and on
+Windows `includedApps` tunnels theirs only:
 
 ```dart
-await vpn.connect(vlessUri, excludedApps: ['com.example.bank']);
+await vpn.connect(vlessUri, excludedApps: ['com.example.bank']);                // Android
+await vpn.connect(vlessUri, excludedApps: [r'C:\Program Files\Bank\bank.exe']);  // Windows
+await vpn.connect(vlessUri, includedApps: [r'C:\Program Files\Browser\*']);
 ```
 
-See [Android](#android) for what that covers.
+See [Android](#android) and [Windows](#windows) for what that covers. iOS and
+macOS ignore `excludedApps`; everything but Windows throws at `includedApps`.
 
 ## How it works
 
@@ -207,6 +211,23 @@ on core death and at session end, and a leftover is cleared at startup.
 
 `vless_core.exe` needs **administrator rights** to create the adapter and write
 routes. The app's runner requests elevation and the core inherits it.
+
+`excludedApps` and `includedApps` are the full paths of programs. A `*` at the
+end takes every program whose path begins like that, as in
+`C:\Program Files\App\*`, which is what an app with helper programs needs.
+
+* It takes Windows 11 24H2 or Windows Server 2025. On an older Windows a connect
+  with either list fails, and the reason is on the status stream.
+* The lists are fixed when the tunnel comes up; a changed one takes a reconnect.
+* A program that is not there is no reason to fail: it counts once it is.
+* `includedApps` must not cover `vless_core.exe`, which is in the folder of your
+  app: its connection to the server would go into its own tunnel. To include your
+  app itself, name its one file.
+* Names are looked up through the tunnel for all programs, as one service of
+  Windows does that for everybody.
+
+[splittunnel](https://github.com/mysteriumnetwork/wireguard_svc#split-tunneling)
+is what does this in the core, and says more about it.
 
 ## The tunnel engine
 

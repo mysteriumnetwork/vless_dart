@@ -45,6 +45,23 @@ const flutter::EncodableValue* ValueOrNull(const flutter::EncodableMap& map,
   return it == map.end() ? nullptr : &it->second;
 }
 
+// A list of paths as one field, a path per line, which none can contain.
+std::string Lines(const flutter::EncodableMap& arguments, const char* key) {
+  const flutter::EncodableValue* value = ValueOrNull(arguments, key);
+  const auto* list =
+      value == nullptr ? nullptr : std::get_if<flutter::EncodableList>(value);
+  std::string lines;
+  if (list == nullptr) {
+    return lines;
+  }
+  for (const flutter::EncodableValue& item : *list) {
+    if (const auto* path = std::get_if<std::string>(&item)) {
+      lines.append(lines.empty() ? "" : "\n").append(*path);
+    }
+  }
+  return lines;
+}
+
 }  // namespace
 
 void VlessDartPlugin::RegisterWithRegistrar(
@@ -270,7 +287,8 @@ void VlessDartPlugin::Connect(
     return;
   }
 
-  if (!SendCommand({{"cmd", "start"}, {"config", *config}})) {
+  if (!SendCommand(StartCommand(*config, Lines(*arguments, "excludedApps"),
+                                Lines(*arguments, "includedApps")))) {
     result->Error("err_core_write", "the core is not accepting commands");
     return;
   }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vless_dart/src/exceptions.dart';
@@ -185,6 +186,49 @@ void main() {
 
     final connect = calls.firstWhere((MethodCall c) => c.method == 'connect');
     expect((connect.arguments as Map<dynamic, dynamic>)['excludedApps'], isEmpty);
+    expect((connect.arguments as Map<dynamic, dynamic>)['includedApps'], isEmpty);
+  });
+
+  group('a tunnel for chosen apps alone', () {
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    test('is for the apps handed over', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      final vless = await initialized();
+      final apps = [r'C:\Program Files\App\*'];
+      final connecting = vless.connect(testnetUri, includedApps: apps);
+      apps.clear();
+      await connecting;
+
+      final connect = calls.firstWhere((MethodCall c) => c.method == 'connect');
+      expect((connect.arguments as Map<dynamic, dynamic>)['includedApps'], [
+        r'C:\Program Files\App\*',
+      ]);
+      expect((connect.arguments as Map<dynamic, dynamic>)['excludedApps'], isEmpty);
+    });
+
+    test('is not replaced by one for all apps where there is none', () async {
+      for (final platform in TargetPlatform.values.where((p) => p != TargetPlatform.windows)) {
+        debugDefaultTargetPlatformOverride = platform;
+        final vless = await initialized();
+        await expectLater(
+          vless.connect(testnetUri, includedApps: const ['com.a']),
+          throwsUnsupportedError,
+          reason: platform.name,
+        );
+      }
+      expect(calls.where((MethodCall c) => c.method == 'connect'), isEmpty);
+    });
+
+    test('cannot leave apps out as well', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      final vless = await initialized();
+      await expectLater(
+        vless.connect(testnetUri, excludedApps: const ['a'], includedApps: const ['b']),
+        throwsArgumentError,
+      );
+      expect(calls.where((MethodCall c) => c.method == 'connect'), isEmpty);
+    });
   });
 
   test('connect before initialize throws', () async {

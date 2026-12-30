@@ -3,7 +3,16 @@
 * Android: `connect` takes `excludedApps`, the packages whose traffic stays
   outside the tunnel. One that is not installed is skipped rather than failing
   the connect. The list is fixed when the tunnel comes up, so a changed one
-  takes a reconnect. The other platforms ignore it.
+  takes a reconnect. iOS and macOS ignore it.
+* Windows: `connect` takes `excludedApps` as well, and `includedApps`, the only
+  ones that use the tunnel. An app is the path of a program, or of a folder with
+  `\*` behind it. It takes Windows 11 24H2 or Windows Server 2025; on an older
+  one such a connect fails and says why. So it does with a core from before
+  there were lists, which would have left them out. The other platforms throw at
+  `includedApps`.
+* Windows: names are found again right after a core that crashed. Now and then
+  Windows missed that the plugin had cleared the core's DNS policy, and lookups
+  kept failing. It is now told.
 
 ## 0.4.7
 
