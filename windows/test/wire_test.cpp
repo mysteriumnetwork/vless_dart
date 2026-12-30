@@ -102,5 +102,19 @@ TEST(Wire, DecodesCoreEvents) {
   EXPECT_EQ(decoded.at("message"), "start xray: boom");
 }
 
+TEST(Wire, StartsForAllProgramsWithoutAList) {
+  EXPECT_EQ(Encode(StartCommand("{}", "", "")), "cmd=start config=%7B%7D");
+}
+
+// Not a start with more fields: a core that does not know the lists would
+// take that one, and the tunnel would be for all programs.
+TEST(Wire, StartsForSomeProgramsWithACommandOfItsOwn) {
+  EXPECT_EQ(Encode(StartCommand("{}", "C:\\a.exe\nD:\\b\\*", "")),
+            "cmd=start-split config=%7B%7D "
+            "excluded=C%3A%5Ca.exe%0AD%3A%5Cb%5C%2A included=");
+  EXPECT_EQ(Encode(StartCommand("{}", "", "C:\\a.exe")),
+            "cmd=start-split config=%7B%7D excluded= included=C%3A%5Ca.exe");
+}
+
 }  // namespace
 }  // namespace vless_dart

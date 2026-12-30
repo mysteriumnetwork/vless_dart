@@ -22,6 +22,15 @@ std::string Encode(const Fields& fields);
 // leaving |out| untouched.
 bool Decode(const std::string& line, Fields* out);
 
+// The command that starts a tunnel for all programs or, given a list with a
+// path per line, for all but the |excluded| or only the |included| ones.
+//
+// A list goes with a command of its own. A core from before there were any
+// refuses that one, where it would take a start and leave the list out
+// without a word.
+Fields StartCommand(const std::string& config, const std::string& excluded,
+                    const std::string& included);
+
 }  // namespace vless_dart
 
 #endif  // FLUTTER_PLUGIN_VLESS_DART_WIRE_H_

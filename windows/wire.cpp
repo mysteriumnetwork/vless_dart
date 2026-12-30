@@ -104,4 +104,15 @@ bool Decode(const std::string& line, Fields* out) {
   return true;
 }
 
+Fields StartCommand(const std::string& config, const std::string& excluded,
+                    const std::string& included) {
+  if (excluded.empty() && included.empty()) {
+    return {{"cmd", "start"}, {"config", config}};
+  }
+  return {{"cmd", "start-split"},
+          {"config", config},
+          {"excluded", excluded},
+          {"included", included}};
+}
+
 }  // namespace vless_dart

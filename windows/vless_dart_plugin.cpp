@@ -287,10 +287,8 @@ void VlessDartPlugin::Connect(
     return;
   }
 
-  if (!SendCommand({{"cmd", "start"},
-                    {"config", *config},
-                    {"excluded", Lines(*arguments, "excludedApps")},
-                    {"included", Lines(*arguments, "includedApps")}})) {
+  if (!SendCommand(StartCommand(*config, Lines(*arguments, "excludedApps"),
+                                Lines(*arguments, "includedApps")))) {
     result->Error("err_core_write", "the core is not accepting commands");
     return;
   }
