@@ -21,9 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -43,6 +41,13 @@ object VlessClient {
     private const val TAG = "VlessClient"
 
     /**
+     * How long a start may wait for the next core process when the one it was
+     * sent to has died. The system starts that a second later, or some seconds
+     * more when it has other services to restart as well.
+     */
+    private const val NEXT_CORE_MS = 10_000L
+
+    /**
      * One connect at a time, and never on the main thread: the status check
      * in it is read-then-write, and the resolution beside it blocks. Teardown
      * commands queue here too, so one can never overtake the start it is
@@ -55,11 +60,11 @@ object VlessClient {
     private val scope = CoroutineScope(SupervisorJob() + lifecycle)
     private val main = Handler(Looper.getMainLooper())
 
-    private val _statusFlow = MutableStateFlow(StatusUpdate(ConnectionStatus.disconnected))
-    val statusFlow: StateFlow<StatusUpdate> = _statusFlow.asStateFlow()
+    private val ledger = StatusLedger()
+    val statusFlow: StateFlow<StatusUpdate> = ledger.updates
 
     val status: ConnectionStatus
-        get() = _statusFlow.value.status
+        get() = statusFlow.value.status
 
     /** Counted so a connect still resolving can tell a teardown overtook it. */
     private val teardowns = AtomicInteger()
@@ -82,7 +87,7 @@ object VlessClient {
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val update = intent?.let(VlessIpc::updateOf) ?: return
-            _statusFlow.value = update
+            ledger.heard(update)
             if (update.status != ConnectionStatus.disconnected) {
                 ensureLinked()
             }
@@ -97,7 +102,7 @@ object VlessClient {
                 try {
                     binder.linkToDeath(fresh, 0)
                 } catch (e: RemoteException) {
-                    lost("core died before it could be watched")
+                    coreDied("core died before it could be watched")
                     return
                 }
                 link = fresh
@@ -190,7 +195,28 @@ object VlessClient {
             return
         }
         link = null
-        lost("core process died")
+        coreDied("core process died")
+    }
+
+    /**
+     * Until Android 11 the system may end the idle process of the previous
+     * session just as a start arrives for it. The tunnel still comes up then,
+     * in the next process, so there is no failure to report yet.
+     */
+    private fun coreDied(reason: String) {
+        val start = ledger.coreDied(reason)
+        if (start == null) {
+            Log.i(TAG, reason)
+            return
+        }
+        Log.w(TAG, "$reason before it took the start, waiting for the next one")
+        main.postDelayed({
+            ledger.giveUp(start, "$reason before it took the start") {
+                Log.w(TAG, "no core took the start, calling it off")
+                // Or it could still come up, behind the failure reported here.
+                appContext?.let { it.stopService(Intent(it, VlessVpnService::class.java)) }
+            }
+        }, NEXT_CORE_MS)
     }
 
     /**
@@ -205,7 +231,7 @@ object VlessClient {
             return
         }
         Log.w(TAG, "tunnel lost: $reason")
-        _statusFlow.value = StatusUpdate(ConnectionStatus.disconnected, reason)
+        ledger.lost(reason)
     }
 
     /**
@@ -240,7 +266,7 @@ object VlessClient {
         // the caller was told it would not.
         check(teardowns.get() == teardownsBefore) { "connect cancelled by a disconnect" }
 
-        _statusFlow.value = StatusUpdate(ConnectionStatus.connecting)
+        ledger.startSent()
 
         val intent = VlessIpc.command(context, VlessIpc.ACTION_CONNECT).apply {
             // The prepared config crosses a process boundary now, so it rides
@@ -260,7 +286,7 @@ object VlessClient {
         } catch (e: Exception) {
             // The service never starts, so no teardown will ever run: without
             // this the status is stranded at `connecting` for good.
-            _statusFlow.value = StatusUpdate(ConnectionStatus.disconnected)
+            ledger.lost(null)
             throw e
         }
     }

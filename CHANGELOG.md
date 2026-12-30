@@ -1,3 +1,12 @@
+## Unreleased
+
+* Android: a connect no longer fails when the system ends the idle core
+  process just as the start arrives, as Android 8 to 11 do when memory is
+  short. The system hands the start to a new process a second later, so the
+  tunnel came up behind a failure the caller had already been told. A start
+  that no process takes within ten seconds is called off and fails with its
+  reason.
+
 ## 0.4.7
 
 * Android, iOS 16+ and macOS: a start or session that ends without a
